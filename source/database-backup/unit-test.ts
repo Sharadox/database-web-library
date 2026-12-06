@@ -13,8 +13,9 @@ let memory: MemoryDatabase<unknown>;
 beforeEach(async () => (memory = await createMemoryDatabase()));
 afterEach(() => memory.close());
 
-test("counts the rows of every table in the public schema", async () => {
-  await sql`create table note (id int); insert into note values (1), (2); create table empty (id int);`.execute(
+test("counts the rows of every table in the index schema, and none elsewhere", async () => {
+  await sql`create schema "index"; create table "index".note (id int); insert into "index".note values (1), (2);
+    create table "index".empty (id int); create table public.other (id int); insert into public.other values (1);`.execute(
     memory.database,
   );
   expect(await tableCounts(memory.database)).toEqual({ empty: 0, note: 2 });

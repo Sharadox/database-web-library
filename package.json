@@ -1,6 +1,6 @@
 {
   "name": "@sharadox/database-web-library",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed, injection-safe Postgres for web applications: queries, migrations, backups and restore drills.",
   "private": false,
   "license": "SEE LICENSE IN LICENSE.md",

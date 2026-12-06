@@ -2,7 +2,7 @@
 
 > Typed, injection-safe Postgres for web applications: Kysely over a Neon pool, forward-only SQL migrations, Postgres in memory (PGlite) for tests, and an ESLint rule keeping values out of SQL text.
 
-- /database: createDatabase<Schema>({ connectionString }) → Kysely<Schema> over @neondatabase/serverless Pool (PostgresDialect); connects on first query
+- /database: createDatabase<Schema>({ connectionString }) → Kysely<Schema> over @neondatabase/serverless Pool (PostgresDialect); connects on first query; every pooled connection runs `set search_path to "index", "public"` (pool "connect" event)
 - /database-configuration: readDatabaseConfiguration(environment = process.env) → { connectionString } from DATABASE_URL (postgres:// or postgresql://, checked with Zod); errors name the variable, never the value
 - /migration: migrate(database, migrations: { name, sql }[], { table = "schema_migration" }) → string[] applied; one transaction + pg_advisory_xact_lock; records name + SHA-256 checksum; MigrationError codes changed | missing | out-of-order | invalid-name (table not /^[a-z_][a-z0-9_]{0,62}$/)
 - /migration-file: readMigrations(folder: URL | string) → Migration[] from files /^\d{4}-[a-z0-9]+(-[a-z0-9]+)*\.sql$/ in order; other files ignored; MigrationError invalid-name | duplicate
@@ -11,9 +11,9 @@
 - /pglite-pool: pglitePool(pglite) → Kysely PostgresPool; one connection at a time; no-parameter queries may hold several statements (exec), result = last
 - /es-lint-plugin: databaseEsLintPlugin (configs.recommended enables "@sharadox/database/no-raw-sql"), noRawSql: reports sql.raw, sql.lit, CompiledQuery.raw, .unsafe(), .query() with SQL built by + or `${}`
 - Ids: uuid columns `default uuidv7() check (uuid_extract_version(id) = 7)`; uuidVersion7 from @sharadox/web-library in code
-- /backup-dump: dumpDatabase(url, { program = "pg_dump", run? }) → Uint8Array (--schema=public --inserts --no-owner --no-privileges --quote-all-identifiers; address parts in PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE, PGSSLMODE); restorableSql(dump) drops lines starting with "\"
+- /backup-dump: dumpDatabase(url, { program = "pg_dump", run? }) → Uint8Array (--schema=index --inserts --no-owner --no-privileges --quote-all-identifiers; address parts in PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE, PGSSLMODE); restorableSql(dump) drops lines starting with "\", CREATE SCHEMA "public", COMMENT ON SCHEMA "public" and Neon's pg_attver column options, keeps CREATE SCHEMA "index"
 - /backup-encryption: encryptBackup(bytes, key ≥32 chars) → "SHARADOX-BACKUP-1" + IV(12) + tag(16) + AES-256-GCM ciphertext; decryptBackup(bytes, key)
-- /database-backup: backupDatabase({ dump, counts, storage, key, now? }) → { file "<UUIDv7>.sql.gz.enc", manifest "<UUIDv7>.json" { createdAt, file, bytes, sha256, tables }, tables }; tableCounts(database) → { table: rows } (public schema, schema-qualified)
+- /database-backup: backupDatabase({ dump, counts, storage, key, now? }) → { file "<UUIDv7>.sql.gz.enc", manifest "<UUIDv7>.json" { createdAt, file, bytes, sha256, tables }, tables }; tableCounts(database) → { table: rows } (schema index, schema-qualified)
 - /restore-drill: restoreDrill({ storage, key, into: Kysely }) → { ok, createdAt, tables: [{ table, expected, restored }] }; throws for no backup or a checksum mismatch
 - /backup-storage: createBackupStorage({ bucket, region, prefix, retentionDays, credentials, now? }) → BackupStorage { put, get, list } (no delete; each file locked in compliance mode for retentionDays); BACKUP_RETENTION_DAYS = 35 in /backup-command; /memory-backup-storage createMemoryBackupStorage()
 - /git-hub-web-identity: gitHubWebIdentityToken(environment?) → the Actions OIDC token (audience sts.amazonaws.com)
