@@ -9,8 +9,12 @@ export interface BackupStorage {
 export interface BackupStorageOptions {
   bucket: string;
   region: string;
-  /** The environment's folder in the bucket (`production`). */
+  /** The backups' folder in the bucket (`index/database/backup`). */
   prefix: string;
+  /** How many days each file stays locked (compliance mode) from the moment it's stored. */
+  retentionDays: number;
   /** Short-lived AWS credentials (from the job's own identity, never a stored key). */
   credentials: import("@aws-sdk/client-s3").S3ClientConfig["credentials"];
+  /** The clock, in milliseconds (tests). */
+  now?: () => number;
 }

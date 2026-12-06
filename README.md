@@ -129,13 +129,15 @@ restores. The pieces, usable on their own:
 - `encryptBackup(bytes, key)`, `decryptBackup(bytes, key)` (`backup-encryption`): AES-256-GCM under
   `BACKUP_ENCRYPTION_KEY` (at least 32 characters, kept apart from the backups); any change is detected.
 - `backupDatabase({ dump, counts, storage, key, now? })` (`database-backup`): gzip, encrypt, store
-  `YYYY/MM/DD/<time>.sql.gz.enc` and its manifest `<time>.json` (time, size, SHA-256, rows per table).
+  `<UUIDv7>.sql.gz.enc` and its manifest `<UUIDv7>.json` (the UUIDv7 carries the time) (time, size, SHA-256, rows per table).
   `tableCounts(database)` gives the rows per table.
 - `restoreDrill({ storage, key, into })` (`restore-drill`): the newest backup, checked against its SHA-256,
   decrypted, replayed into an empty database (`createMemoryDatabase()`), and every table's rows compared with the
   manifest → `{ ok, createdAt, tables: [{ table, expected, restored }] }`.
-- `createBackupStorage({ bucket, region, prefix, credentials })` (`backup-storage`): S3, write, read and list only;
-  the bucket's Object Lock (compliance mode, 35 days) keeps every file unchangeable. `createMemoryBackupStorage()`
+- `createBackupStorage({ bucket, region, prefix, retentionDays, credentials })` (`backup-storage`): S3, write, read and
+  list only; each file is stored with Object Lock in compliance mode for `retentionDays` (35 in the backup command), so
+  the application's own bucket (Object Lock enabled, no default retention) can hold backups under
+  `index/database/backup/`. `createMemoryBackupStorage()`
   for tests.
 - `gitHubWebIdentityToken()` (`git-hub-web-identity`): the GitHub Actions job's identity token for AWS, so the job
   takes an IAM role with no stored key (the job needs `permissions: { id-token: write }`).

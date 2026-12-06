@@ -6,10 +6,10 @@ import { createMemoryDatabase } from "@sharadox/database-web-library/memory-data
 const environment = {
   DATABASE_BACKUP_URL: "postgresql://reader:secret@example.neon.tech/neondb",
   BACKUP_ENCRYPTION_KEY: "a-backup-key-of-at-least-thirty-two-characters",
-  BACKUP_BUCKET: "sharadox-x-backup",
-  BACKUP_REGION: "eu-central-1",
+  BACKUP_BUCKET: "example-web-application",
+  BACKUP_REGION: "us-east-1",
   BACKUP_ROLE: "arn:aws:iam::123456789012:role/sharadox/backup/x",
-  BACKUP_PREFIX: "production",
+  BACKUP_PREFIX: "index/database/backup",
 };
 
 test("backs up, then the drill restores it and finds every row", async () => {
@@ -31,7 +31,7 @@ test("backs up, then the drill restores it and finds every row", async () => {
   await (await import("kysely")).sql`create table note (id int); insert into note values (1);`.execute(source.database);
   expect(await runBackupCommand("backup", environment, parts)).toBe(0);
   expect(storageFor).toHaveBeenCalledWith(
-    expect.objectContaining({ bucket: "sharadox-x-backup", prefix: "production" }),
+    expect.objectContaining({ bucket: "example-web-application", prefix: "index/database/backup" }),
   );
   expect(parts.dump).toHaveBeenCalledWith(environment.DATABASE_BACKUP_URL);
   expect(log.mock.calls[0]![0]).toMatch(/^backed up .*\.sql\.gz\.enc: note 1$/);
@@ -67,7 +67,7 @@ test("by default, S3 through the job's GitHub identity, Neon and pg_dump", async
   const storage = defaultBackupParts.storage({
     ...environment,
     bucket: "b",
-    region: "eu-central-1",
+    region: "us-east-1",
     prefix: "p",
     role: environment.BACKUP_ROLE,
   });
