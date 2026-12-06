@@ -1,10 +1,10 @@
-# Licença Sharadox de Código Aberto · Sharadox Open Source License
+# Licença de Código Aberto Sharadox · Sharadox Open Source License
 
 Direitos de autor © 2026 Micael Pires (Sharadox).\
-Licenciado ao abrigo da Licença Sharadox de Código Aberto, versão 0.2.0.
+Licenciado ao abrigo da Licença de Código Aberto Sharadox, versão 0.3.0.
 
 Copyright © 2026 Micael Pires (Sharadox).\
-Licensed under the Sharadox Open Source License, version 0.2.0.
+Licensed under the Sharadox Open Source License, version 0.3.0.
 
 O texto em português é o original e o único vinculativo; a tradução para inglês existe apenas por conveniência.\
 The Portuguese text is the original and the only binding one; the English translation is for convenience only.

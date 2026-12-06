@@ -18,4 +18,4 @@
 - /backup-storage: createBackupStorage({ bucket, region, prefix, retentionDays, credentials, now? }) → BackupStorage { put, get, list } (no delete; each file locked in compliance mode for retentionDays); BACKUP_RETENTION_DAYS = 35 in /backup-command; /memory-backup-storage createMemoryBackupStorage()
 - /git-hub-web-identity: gitHubWebIdentityToken(environment?) → the Actions OIDC token (audience sts.amazonaws.com)
 - /backup-command: runBackupCommand("backup" | "drill", environment?, parts?) → exit code; env BACKUP_BUCKET, BACKUP_REGION, BACKUP_PREFIX, BACKUP_ROLE, BACKUP_ENCRYPTION_KEY, DATABASE_BACKUP_URL (backup)
-- License: Sharadox Open Source License 0.1.0
+- License: Sharadox Open Source License 0.3.0
