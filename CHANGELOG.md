@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.3.0
+
+Tables live in Postgres schema `index`: `dumpDatabase` dumps it (and `restorableSql` keeps `CREATE SCHEMA "index"`), `tableCounts` and the restore drill count it, and `createDatabase` gives every connection the search path `index, public`.
+
 ## 0.2.0
 
 Backups are named by UUIDv7 and lock themselves (compliance mode, 35 days) when stored, so they can live in the application's own bucket under index/database/backup/ (us-east-1); createBackupStorage takes retentionDays.
