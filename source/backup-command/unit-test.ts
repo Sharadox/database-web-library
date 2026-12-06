@@ -22,13 +22,17 @@ test("backs up, then the drill restores it and finds every row", async () => {
     database: vi.fn(() => source.database),
     dump: vi.fn(async () =>
       new TextEncoder().encode(
-        `\\restrict x\ncreate table note (id int);\ninsert into note values (1);\n\\unrestrict x\n`,
+        `\\restrict x\ncreate schema "index";\ncreate table "index".note (id int);\ninsert into "index".note values (1);\n\\unrestrict x\n`,
       ),
     ),
     memory: createMemoryDatabase,
     log,
   };
-  await (await import("kysely")).sql`create table note (id int); insert into note values (1);`.execute(source.database);
+  await (
+    await import("kysely")
+  ).sql`create schema "index"; create table "index".note (id int); insert into "index".note values (1);`.execute(
+    source.database,
+  );
   expect(await runBackupCommand("backup", environment, parts)).toBe(0);
   expect(storageFor).toHaveBeenCalledWith(
     expect.objectContaining({ bucket: "example-web-application", prefix: "index/database/backup" }),
@@ -43,7 +47,7 @@ test("a failed drill exits with 1, naming the tables", async () => {
   const storage = createMemoryBackupStorage();
   const { backupDatabase } = await import("@sharadox/database-web-library/database-backup");
   await backupDatabase({
-    dump: async () => new TextEncoder().encode("create table note (id int);"),
+    dump: async () => new TextEncoder().encode('create schema "index"; create table "index".note (id int);'),
     counts: async () => ({ note: 5 }),
     storage,
     key: environment.BACKUP_ENCRYPTION_KEY,

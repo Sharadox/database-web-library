@@ -46,7 +46,7 @@ Read the [workspace guide](https://github.com/Sharadox/sharadox-tool/blob/index/
 - Generic and unbranded: it solves one problem for any site. Sites configure it; they never need it edited for them. A need two projects share joins a library instead of being copied.
 - 100% coverage (statements, branches, functions, lines) is enforced; Vitest uses `test()`, not `it()`.
 - Every export has JSDoc with an example, and is in the README and `llms.txt`; every version has its `CHANGELOG.md` entry.
-- Database tables: singular names, a UUIDv7 `id` on every table, `ON DELETE CASCADE` unless an action must happen first (`RESTRICT`), migrations only move forward.
+- Database tables live in Postgres schema `index`, never `public` (connections search `index, public`; backups dump and count `index`). Singular names, a UUIDv7 `id` on every table, `ON DELETE CASCADE` unless an action must happen first (`RESTRICT`), migrations only move forward.
 - Each `<feature>.development` push publishes a prerelease (`<version>-<feature>.<run>`, npm tag `<feature>`); sites see it on their own preview through `sharadox chain`. Releases happen only when the owner asks.
 - **License:** Sharadox Open Source License (Licença de Código Aberto Sharadox), version 0.3.0. `LICENSE.md` is the only license file at the root; the texts are in `source/license/`. `package.json` says `"license": "SEE LICENSE IN LICENSE.md"`.
 

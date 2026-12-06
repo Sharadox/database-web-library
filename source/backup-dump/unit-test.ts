@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { dumpDatabase, restorableSql } from "@sharadox/database-web-library/backup-dump";
 
-test("asks pg_dump for the public schema as plain INSERTs, without owners or grants, the password kept off the command", async () => {
+test("asks pg_dump for the index schema as plain INSERTs, without owners or grants, the password kept off the command", async () => {
   const calls: { command: string; arguments: string[]; environment: Record<string, string | undefined> }[] = [];
   const sql = await dumpDatabase("postgresql://user:secret@example.neon.tech/neondb?sslmode=require", {
     run: async (command, given, environment) => {
@@ -12,7 +12,7 @@ test("asks pg_dump for the public schema as plain INSERTs, without owners or gra
   expect(new TextDecoder().decode(sql)).toBe("-- dump\n");
   expect(calls[0]!.command).toBe("pg_dump");
   expect(calls[0]!.arguments).toEqual([
-    "--schema=public",
+    "--schema=index",
     "--inserts",
     "--no-owner",
     "--no-privileges",
@@ -49,12 +49,15 @@ test("runs the real program by default, and reports its failure", async () => {
   expect(new TextDecoder().decode(echoed)).toContain("--inserts");
 });
 
-test("drops psql's own commands, the public schema's creation and Neon's own column options, so any empty Postgres can run it", () => {
+test("drops psql's own commands, the public schema's creation and Neon's own column options, so any empty Postgres can run it, and keeps the index schema's creation", () => {
   expect(restorableSql("\\restrict abc\nSET x = 1;\n\\unrestrict abc\nselect 1;\n")).toBe("SET x = 1;\nselect 1;\n");
   expect(
     restorableSql('ALTER TABLE ONLY "public"."account" ALTER COLUMN "id" SET (pg_attver=30783424);\nselect 2;\n'),
   ).toBe("select 2;\n");
   expect(restorableSql('CREATE SCHEMA "public";\nCOMMENT ON SCHEMA "public" IS \'x\';\nselect 1;\n')).toBe(
     "select 1;\n",
+  );
+  expect(restorableSql('CREATE SCHEMA "index";\nCREATE TABLE "index"."note" ("id" "uuid");\n')).toBe(
+    'CREATE SCHEMA "index";\nCREATE TABLE "index"."note" ("id" "uuid");\n',
   );
 });

@@ -6,19 +6,20 @@ import type { BackupManifest, BackupOptions, BackupResult } from "@sharadox/data
 import { v7 } from "uuid";
 
 /**
- * Rows per table in the public schema, for the backup's manifest and the restore drill's check. Table names come
- * from the catalog and are quoted as identifiers.
+ * Rows per table in schema `index` (where every Sharadox database keeps its tables), for the backup's manifest and
+ * the restore drill's check. Tables elsewhere (`public`) are not counted. Table names come from the catalog and are
+ * quoted as identifiers.
  *
  * @example
  * await tableCounts(database); // { account: 12, contact: 14, … }
  */
 export async function tableCounts<Schema>(database: Kysely<Schema>): Promise<Record<string, number>> {
   const tables = await sql<{ name: string }>`select tablename as name from pg_tables
-    where schemaname = 'public' order by tablename`.execute(database);
+    where schemaname = 'index' order by tablename`.execute(database);
   const counts: Record<string, number> = {};
   for (const { name } of tables.rows) {
     // Schema-qualified: a replayed dump leaves the session with an empty search path.
-    const { rows } = await sql<{ count: string }>`select count(*) as count from ${sql.table(`public.${name}`)}`.execute(
+    const { rows } = await sql<{ count: string }>`select count(*) as count from ${sql.table(`index.${name}`)}`.execute(
       database,
     );
     counts[name] = Number(rows[0]!.count);

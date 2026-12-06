@@ -9,7 +9,8 @@ import type { RestoreDrillOptions, RestoreDrillResult } from "@sharadox/database
 
 /**
  * Proves the newest backup can be restored: checks its SHA-256, decrypts and unpacks it, replays it into an empty
- * Postgres, and compares every table's rows with its manifest. Run it monthly; a backup never restored is a hope.
+ * Postgres, and compares the rows of every table in schema `index` with its manifest. Run it monthly; a backup never
+ * restored is a hope.
  *
  * @example
  * const memory = await createMemoryDatabase();
