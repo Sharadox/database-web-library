@@ -1,6 +1,6 @@
 # Sharadox Open Source License
 
-Version 0.2.0
+Version 0.3.0
 
 This English translation is provided for convenience only. The Portuguese text is the only original and binding text of this license; if the two differ, the Portuguese text prevails.
 
@@ -71,6 +71,6 @@ Put at the root of the Work a `LICENSE.md` file with the Notice, filling in the 
 
 ```
 Direitos de autor © <ano> <titular>.
-Licenciado ao abrigo da Licença Sharadox de Código Aberto, versão 0.2.0.
+Licenciado ao abrigo da Licença de Código Aberto Sharadox, versão 0.3.0.
 https://github.com/Sharadox/sharadox-open-source-license
 ```
