@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { sql, type Kysely } from "kysely";
 import { encryptBackup } from "@sharadox/database-web-library/backup-encryption";
 import type { BackupManifest, BackupOptions, BackupResult } from "@sharadox/database-web-library/database-backup/type";
+import { v7 } from "uuid";
 
 /**
  * Rows per table in the public schema, for the backup's manifest and the restore drill's check. Table names come
@@ -27,8 +28,8 @@ export async function tableCounts<Schema>(database: Kysely<Schema>): Promise<Rec
 
 /**
  * Makes one backup: the dump, compressed (gzip) and encrypted (AES-256-GCM), stored as
- * `YYYY/MM/DD/<time>.sql.gz.enc` with a manifest beside it (`<time>.json`: when, size, SHA-256 and rows per table).
- * The bucket's Object Lock then keeps it, unchangeable, for its retention (35 days).
+ * `<UUIDv7>.sql.gz.enc` with a manifest beside it (`<UUIDv7>.json`: when, size, SHA-256 and rows per table); the
+ * UUIDv7 carries the time, so names sort in time order. The storage locks both, unchangeable, for its retention.
  *
  * @example
  * await backupDatabase({ dump: () => dumpDatabase(url), counts: () => tableCounts(database), storage, key });
@@ -43,8 +44,7 @@ export async function backupDatabase({
   const created = new Date(now);
   const tables = await counts();
   const sealed = encryptBackup(gzipSync(await dump()), key);
-  const day = created.toISOString().slice(0, 10).replaceAll("-", "/");
-  const name = `${day}/${created.toISOString().slice(0, 19).replaceAll(":", "-")}Z`;
+  const name = v7({ msecs: now });
   const file = `${name}.sql.gz.enc`;
   const manifest: BackupManifest = {
     createdAt: created.toISOString(),

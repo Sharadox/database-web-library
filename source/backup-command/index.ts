@@ -12,7 +12,7 @@ import { restoreDrill } from "@sharadox/database-web-library/restore-drill";
  * Short-lived AWS credentials for `role`, taken with the GitHub Actions job's own identity (no stored key).
  *
  * @example
- * createBackupStorage({ bucket, region, prefix, credentials: gitHubRoleCredentials(role) });
+ * createBackupStorage({ bucket, region, prefix, retentionDays: 35, credentials: gitHubRoleCredentials(role) });
  */
 export function gitHubRoleCredentials(role: string, environment: Record<string, string | undefined> = process.env) {
   return async () =>
@@ -23,10 +23,19 @@ export function gitHubRoleCredentials(role: string, environment: Record<string, 
     })();
 }
 
+/** How long every backup stays locked: the bucket's lifecycle deletes backups a day later (36 days). */
+export const BACKUP_RETENTION_DAYS = 35;
+
 /** In a GitHub Actions job: S3 through the job's own identity (no stored key), Neon, and `pg_dump`. */
 export const defaultBackupParts: BackupParts = {
   storage: ({ bucket, region, prefix, role }) =>
-    createBackupStorage({ bucket, region, prefix, credentials: gitHubRoleCredentials(role) }),
+    createBackupStorage({
+      bucket,
+      region,
+      prefix,
+      retentionDays: BACKUP_RETENTION_DAYS,
+      credentials: gitHubRoleCredentials(role),
+    }),
   database: (url) => createDatabase<unknown>({ connectionString: url }),
   dump: dumpDatabase,
   memory: createMemoryDatabase,
@@ -42,7 +51,8 @@ const required = (environment: Record<string, string | undefined>, name: string)
 /**
  * What a site's backup workflow runs: `backup` (the production database, dumped, encrypted and stored) or `drill`
  * (the newest backup restored into Postgres in memory and checked). Settings: `BACKUP_BUCKET`, `BACKUP_REGION`,
- * `BACKUP_PREFIX`, `BACKUP_ROLE` (the IAM role the job's GitHub identity takes), `BACKUP_ENCRYPTION_KEY`, and for a
+ * `BACKUP_PREFIX`, `BACKUP_ROLE` (the IAM role the job's GitHub identity takes; `BACKUP_PREFIX` is the application bucket's
+ * `index/database/backup`), `BACKUP_ENCRYPTION_KEY`, and for a
  * backup `DATABASE_BACKUP_URL` (a read-only role). Returns the exit code.
  *
  * @example

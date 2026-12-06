@@ -20,7 +20,7 @@ test("counts the rows of every table in the public schema", async () => {
   expect(await tableCounts(memory.database)).toEqual({ empty: 0, note: 2 });
 });
 
-test("stores the dump compressed and encrypted, with a manifest of its tables, under the day it was made", async () => {
+test("stores the dump compressed and encrypted, with a manifest of its tables, both named by one UUIDv7 of its time", async () => {
   const storage = memoryStorage();
   const dump = await readFile(new URL("../restore-drill/test-fixture/dump.sql", import.meta.url));
   const result = await backupDatabase({
@@ -30,11 +30,14 @@ test("stores the dump compressed and encrypted, with a manifest of its tables, u
     key,
     now: Date.UTC(2026, 10, 25, 3, 17, 5),
   });
-  expect(result.file).toBe("2026/11/25/2026-11-25T03-17-05Z.sql.gz.enc");
-  expect([...storage.files.keys()]).toEqual([result.file, "2026/11/25/2026-11-25T03-17-05Z.json"]);
+  const identifier = result.file.slice(0, 36);
+  expect(result.file).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.sql\.gz\.enc$/);
+  expect(parseInt(identifier.replaceAll("-", "").slice(0, 12), 16)).toBe(Date.UTC(2026, 10, 25, 3, 17, 5));
+  expect(result.manifest).toBe(`${identifier}.json`);
+  expect([...storage.files.keys()]).toEqual([result.file, result.manifest]);
   const sealed = storage.files.get(result.file)!;
   expect(gunzipSync(decryptBackup(sealed, key)).toString()).toBe(dump.toString());
-  const manifest = JSON.parse(new TextDecoder().decode(storage.files.get("2026/11/25/2026-11-25T03-17-05Z.json")));
+  const manifest = JSON.parse(new TextDecoder().decode(storage.files.get(result.manifest)));
   expect(manifest).toEqual({
     createdAt: "2026-11-25T03:17:05.000Z",
     file: result.file,
@@ -48,5 +51,6 @@ test("stores the dump compressed and encrypted, with a manifest of its tables, u
 test("uses the current time by default", async () => {
   const storage = memoryStorage();
   const result = await backupDatabase({ dump: async () => new Uint8Array(), counts: async () => ({}), storage, key });
-  expect(result.file.slice(0, 4)).toBe(String(new Date().getUTCFullYear()));
+  const time = parseInt(result.file.replaceAll("-", "").slice(0, 12), 16);
+  expect(Math.abs(time - Date.now())).toBeLessThan(60_000);
 });
