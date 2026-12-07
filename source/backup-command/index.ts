@@ -3,7 +3,7 @@ import { dumpDatabase } from "@sharadox/database-web-library/backup-dump";
 import type { BackupParts } from "@sharadox/database-web-library/backup-command/type";
 import { createBackupStorage } from "@sharadox/database-web-library/backup-storage";
 import { createDatabase } from "@sharadox/database-web-library/database";
-import { backupDatabase, tableCounts } from "@sharadox/database-web-library/database-backup";
+import { backUpDatabase, tableCounts } from "@sharadox/database-web-library/database-back-up";
 import { gitHubWebIdentityToken } from "@sharadox/database-web-library/git-hub-web-identity";
 import { createMemoryDatabase } from "@sharadox/database-web-library/memory-database";
 import { restoreDrill } from "@sharadox/database-web-library/restore-drill";
@@ -76,7 +76,7 @@ export async function runBackupCommand(
     const url = required(environment, "DATABASE_BACKUP_URL");
     const source = database(url);
     try {
-      const result = await backupDatabase({
+      const result = await backUpDatabase({
         dump: () => dump(url),
         counts: () => tableCounts(source),
         storage: store,

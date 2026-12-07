@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { backupDatabase } from "@sharadox/database-web-library/database-backup";
+import { backUpDatabase } from "@sharadox/database-web-library/database-back-up";
 import { restoreDrill } from "@sharadox/database-web-library/restore-drill";
 import { createMemoryDatabase } from "@sharadox/database-web-library/memory-database";
 import type { MemoryDatabase } from "@sharadox/database-web-library/memory-database/type";
@@ -15,14 +15,14 @@ const dump = async () => new Uint8Array(await readFile(new URL("test-fixture/dum
 
 test("restores the newest backup into an empty Postgres and finds every row it should", async () => {
   const storage = memoryStorage();
-  await backupDatabase({
+  await backUpDatabase({
     dump: async () => new TextEncoder().encode("select 1;"),
     counts: async () => ({}),
     storage,
     key,
     now: 0,
   });
-  await backupDatabase({ dump, counts: async () => ({ note: 2, tag: 1 }), storage, key, now: Date.UTC(2026, 10, 25) });
+  await backUpDatabase({ dump, counts: async () => ({ note: 2, tag: 1 }), storage, key, now: Date.UTC(2026, 10, 25) });
   const result = await restoreDrill({ storage, key, into: into.database });
   expect(result).toEqual({
     ok: true,
@@ -36,7 +36,7 @@ test("restores the newest backup into an empty Postgres and finds every row it s
 
 test("a missing or extra row, or a table gone, fails the drill", async () => {
   const storage = memoryStorage();
-  await backupDatabase({ dump, counts: async () => ({ note: 3, tag: 1, gone: 4 }), storage, key, now: 0 });
+  await backUpDatabase({ dump, counts: async () => ({ note: 3, tag: 1, gone: 4 }), storage, key, now: 0 });
   const result = await restoreDrill({ storage, key, into: into.database });
   expect(result.ok).toBe(false);
   expect(result.tables).toContainEqual({ table: "note", expected: 3, restored: 2 });
@@ -45,7 +45,7 @@ test("a missing or extra row, or a table gone, fails the drill", async () => {
 
 test("refuses a changed file, and says when there is no backup at all", async () => {
   const storage = memoryStorage();
-  const made = await backupDatabase({ dump, counts: async () => ({ note: 2, tag: 1 }), storage, key, now: 0 });
+  const made = await backUpDatabase({ dump, counts: async () => ({ note: 2, tag: 1 }), storage, key, now: 0 });
   const file = storage.files.get(made.file)!;
   file[file.length - 1]! ^= 1;
   await expect(restoreDrill({ storage, key, into: into.database })).rejects.toThrow(/checksum/);

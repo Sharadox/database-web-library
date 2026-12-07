@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.4.0
+
+Actions named by their verb: `backup-encryption` → `backup-encrypt`, `database-backup` → `database-back-up` (with its types), `backupDatabase` → `backUpDatabase`. Nothing outside imported the old paths, so no aliases.
+
 ## 0.3.0
 
 Tables live in Postgres schema `index`: `dumpDatabase` dumps it (and `restorableSql` keeps `CREATE SCHEMA "index"`), `tableCounts` and the restore drill count it, and `createDatabase` gives every connection the search path `index, public`.

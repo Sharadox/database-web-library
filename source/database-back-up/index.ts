@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { sql, type Kysely } from "kysely";
-import { encryptBackup } from "@sharadox/database-web-library/backup-encryption";
-import type { BackupManifest, BackupOptions, BackupResult } from "@sharadox/database-web-library/database-backup/type";
+import { encryptBackup } from "@sharadox/database-web-library/backup-encrypt";
+import type { BackupManifest, BackupOptions, BackupResult } from "@sharadox/database-web-library/database-back-up/type";
 import { v7 } from "uuid";
 
 /**
@@ -33,9 +33,9 @@ export async function tableCounts<Schema>(database: Kysely<Schema>): Promise<Rec
  * UUIDv7 carries the time, so names sort in time order. The storage locks both, unchangeable, for its retention.
  *
  * @example
- * await backupDatabase({ dump: () => dumpDatabase(url), counts: () => tableCounts(database), storage, key });
+ * await backUpDatabase({ dump: () => dumpDatabase(url), counts: () => tableCounts(database), storage, key });
  */
-export async function backupDatabase({
+export async function backUpDatabase({
   dump,
   counts,
   storage,

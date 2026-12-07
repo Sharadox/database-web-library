@@ -45,8 +45,8 @@ test("backs up, then the drill restores it and finds every row", async () => {
 
 test("a failed drill exits with 1, naming the tables", async () => {
   const storage = createMemoryBackupStorage();
-  const { backupDatabase } = await import("@sharadox/database-web-library/database-backup");
-  await backupDatabase({
+  const { backUpDatabase } = await import("@sharadox/database-web-library/database-back-up");
+  await backUpDatabase({
     dump: async () => new TextEncoder().encode('create schema "index"; create table "index".note (id int);'),
     counts: async () => ({ note: 5 }),
     storage,

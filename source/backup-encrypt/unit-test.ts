@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { decryptBackup, encryptBackup } from "@sharadox/database-web-library/backup-encryption";
+import { decryptBackup, encryptBackup } from "@sharadox/database-web-library/backup-encrypt";
 
 const key = "a-backup-key-of-at-least-thirty-two-characters";
 

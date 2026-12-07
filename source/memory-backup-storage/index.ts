@@ -5,7 +5,7 @@ import type { BackupStorage } from "@sharadox/database-web-library/backup-storag
  *
  * @example
  * const storage = createMemoryBackupStorage();
- * await backupDatabase({ dump, counts, storage, key });
+ * await backUpDatabase({ dump, counts, storage, key });
  */
 export function createMemoryBackupStorage(): BackupStorage & { files: Map<string, Uint8Array> } {
   const files = new Map<string, Uint8Array>();
