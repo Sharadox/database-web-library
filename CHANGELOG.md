@@ -14,6 +14,10 @@ Tables live in Postgres schema `index`: `dumpDatabase` dumps it (and `restorable
 
 Backups are named by UUIDv7 and lock themselves (compliance mode, 35 days) when stored, so they can live in the application's own bucket under index/database/backup/ (us-east-1); createBackupStorage takes retentionDays.
 
+## 0.1.1
+
+- Start @sharadox/database-web-library from the Sharadox library template
+
 ## 0.1.0
 
 First version:
