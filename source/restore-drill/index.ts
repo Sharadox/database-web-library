@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { sql } from "kysely";
-import { decryptBackup } from "@sharadox/database-web-library/backup-encryption";
+import { decryptBackup } from "@sharadox/database-web-library/backup-encrypt";
 import { restorableSql } from "@sharadox/database-web-library/backup-dump";
-import { tableCounts } from "@sharadox/database-web-library/database-backup";
-import type { BackupManifest } from "@sharadox/database-web-library/database-backup/type";
+import { tableCounts } from "@sharadox/database-web-library/database-back-up";
+import type { BackupManifest } from "@sharadox/database-web-library/database-back-up/type";
 import type { RestoreDrillOptions, RestoreDrillResult } from "@sharadox/database-web-library/restore-drill/type";
 
 /**

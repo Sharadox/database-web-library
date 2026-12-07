@@ -129,9 +129,9 @@ restores. The pieces, usable on their own:
   owners or grants (needs `pg_dump` of the server's major version or later). The address goes in libpq's environment (`PGHOST`, `PGPASSWORD`…), never
   on the command line. `restorableSql(dump)` drops psql's own commands (`\restrict`), the public schema's creation and Neon's own column
   options, and keeps `CREATE SCHEMA "index"`, so any empty Postgres can replay it.
-- `encryptBackup(bytes, key)`, `decryptBackup(bytes, key)` (`backup-encryption`): AES-256-GCM under
+- `encryptBackup(bytes, key)`, `decryptBackup(bytes, key)` (`backup-encrypt`): AES-256-GCM under
   `BACKUP_ENCRYPTION_KEY` (at least 32 characters, kept apart from the backups); any change is detected.
-- `backupDatabase({ dump, counts, storage, key, now? })` (`database-backup`): gzip, encrypt, store
+- `backUpDatabase({ dump, counts, storage, key, now? })` (`database-back-up`): gzip, encrypt, store
   `<UUIDv7>.sql.gz.enc` and its manifest `<UUIDv7>.json` (the UUIDv7 carries the time) (time, size, SHA-256, rows per table).
   `tableCounts(database)` gives the rows per table of schema `index` (schema-qualified).
 - `restoreDrill({ storage, key, into })` (`restore-drill`): the newest backup, checked against its SHA-256,

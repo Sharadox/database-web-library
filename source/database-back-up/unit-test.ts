@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { sql } from "kysely";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { decryptBackup } from "@sharadox/database-web-library/backup-encryption";
-import { backupDatabase, tableCounts } from "@sharadox/database-web-library/database-backup";
+import { decryptBackup } from "@sharadox/database-web-library/backup-encrypt";
+import { backUpDatabase, tableCounts } from "@sharadox/database-web-library/database-back-up";
 import { createMemoryBackupStorage as memoryStorage } from "@sharadox/database-web-library/memory-backup-storage";
 import { createMemoryDatabase } from "@sharadox/database-web-library/memory-database";
 import type { MemoryDatabase } from "@sharadox/database-web-library/memory-database/type";
@@ -24,7 +24,7 @@ test("counts the rows of every table in the index schema, and none elsewhere", a
 test("stores the dump compressed and encrypted, with a manifest of its tables, both named by one UUIDv7 of its time", async () => {
   const storage = memoryStorage();
   const dump = await readFile(new URL("../restore-drill/test-fixture/dump.sql", import.meta.url));
-  const result = await backupDatabase({
+  const result = await backUpDatabase({
     dump: async () => new Uint8Array(dump),
     counts: async () => ({ note: 2, tag: 1 }),
     storage,
@@ -51,7 +51,7 @@ test("stores the dump compressed and encrypted, with a manifest of its tables, b
 
 test("uses the current time by default", async () => {
   const storage = memoryStorage();
-  const result = await backupDatabase({ dump: async () => new Uint8Array(), counts: async () => ({}), storage, key });
+  const result = await backUpDatabase({ dump: async () => new Uint8Array(), counts: async () => ({}), storage, key });
   const time = parseInt(result.file.replaceAll("-", "").slice(0, 12), 16);
   expect(Math.abs(time - Date.now())).toBeLessThan(60_000);
 });
