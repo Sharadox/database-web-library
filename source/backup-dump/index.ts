@@ -13,7 +13,8 @@ const runProgram: ProgramRunner = (program, parameters, environment) =>
   });
 
 /**
- * A plain SQL dump of the database's schema `index` (where every Sharadox database keeps its tables), made by
+ * A plain SQL dump of every schema of the database (each of the domain's applications keeps its own: `index`,
+ * `account`…), made by
  * `pg_dump`: one INSERT per row (so any Postgres, PGlite included, can replay it), without owners or grants. The
  * address goes in libpq's environment (`PGHOST`, `PGUSER`, `PGPASSWORD`…), never on the command line, so the password
  * isn't visible in the process list.
@@ -26,7 +27,7 @@ export async function dumpDatabase(
   { program = "pg_dump", run = runProgram }: DumpOptions = {},
 ): Promise<Uint8Array> {
   const url = new URL(databaseUrl);
-  return run(program, ["--schema=index", "--inserts", "--no-owner", "--no-privileges", "--quote-all-identifiers"], {
+  return run(program, ["--inserts", "--no-owner", "--no-privileges", "--quote-all-identifiers"], {
     PGHOST: url.hostname,
     PGPORT: url.port || "5432",
     PGUSER: decodeURIComponent(url.username),
@@ -39,8 +40,8 @@ export async function dumpDatabase(
 
 /**
  * Statements only the source could run: creating the public schema (every Postgres has it) and Neon's internal column
- * option `pg_attver`, which other Postgres builds don't know. Creating schema `index` stays: an empty database lacks
- * it.
+ * option `pg_attver`, which other Postgres builds don't know. Creating every other schema stays: an empty database
+ * lacks them.
  */
 const SOURCE_ONLY =
   /^(CREATE SCHEMA "public";|COMMENT ON SCHEMA "public" IS .*;|ALTER TABLE ONLY .* SET \(pg_attver=\d+\);)$/;
@@ -48,7 +49,7 @@ const SOURCE_ONLY =
 /**
  * A dump without psql's own commands (`\restrict`, `\unrestrict`, which pg_dump 18 adds) and without creating the
  * public schema (which every Postgres has) or setting Neon's internal column options, so it runs as plain SQL in an
- * empty database. It keeps creating schema `index`, which an empty database doesn't have.
+ * empty database. It keeps creating the other schemas (`index`, `account`…), which an empty database doesn't have.
  *
  * @example
  * await sql.raw(restorableSql(text)).execute(database);

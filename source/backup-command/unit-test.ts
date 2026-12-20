@@ -38,7 +38,7 @@ test("backs up, then the drill restores it and finds every row", async () => {
     expect.objectContaining({ bucket: "example-web-application", prefix: "index/database/backup" }),
   );
   expect(parts.dump).toHaveBeenCalledWith(environment.DATABASE_BACKUP_URL);
-  expect(log.mock.calls[0]![0]).toMatch(/^backed up .*\.sql\.gz\.enc: note 1$/);
+  expect(log.mock.calls[0]![0]).toMatch(/^backed up .*\.sql\.gz\.enc: index\.note 1$/);
   expect(await runBackupCommand("drill", environment, parts)).toBe(0);
   expect(log.mock.calls.at(-1)![0]).toMatch(/^restore drill passed/);
 });
