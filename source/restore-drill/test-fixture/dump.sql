@@ -20,6 +20,13 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: account; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA "account";
+
+
+--
 -- Name: index; Type: SCHEMA; Schema: -; Owner: -
 --
 
@@ -29,6 +36,15 @@ CREATE SCHEMA "index";
 SET default_tablespace = '';
 
 SET default_table_access_method = "heap";
+
+--
+-- Name: account; Type: TABLE; Schema: account; Owner: -
+--
+
+CREATE TABLE "account"."account" (
+    "id" "uuid" NOT NULL
+);
+
 
 --
 -- Name: note; Type: TABLE; Schema: index; Owner: -
@@ -49,6 +65,13 @@ CREATE TABLE "index"."tag" (
     "id" "uuid" NOT NULL,
     "note_id" "uuid" NOT NULL
 );
+
+
+--
+-- Data for Name: account; Type: TABLE DATA; Schema: account; Owner: -
+--
+
+INSERT INTO "account"."account" VALUES ('0198f5a2-7a4c-7000-8000-000000000004');
 
 
 --

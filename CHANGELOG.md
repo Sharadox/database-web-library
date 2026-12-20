@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.5.0
+
+One database per domain, one schema per application: `createDatabase` takes the application's `schema` (default `index`, the main site's; `account` for the account system) and gives every connection the search path `<schema>, public`; `dumpDatabase` dumps every schema, and `tableCounts` (with the restore drill) counts every table of every schema as `<schema>.<table>` (a manifest made before 0.5.0 names tables without their schema).
+
 ## 0.4.0
 
 Actions named by their verb: `backup-encryption` → `backup-encrypt`, `database-backup` → `database-back-up` (with its types), `backupDatabase` → `backUpDatabase`. Nothing outside imported the old paths, so no aliases.

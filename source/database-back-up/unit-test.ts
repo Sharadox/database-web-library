@@ -13,12 +13,18 @@ let memory: MemoryDatabase<unknown>;
 beforeEach(async () => (memory = await createMemoryDatabase()));
 afterEach(() => memory.close());
 
-test("counts the rows of every table in the index schema, and none elsewhere", async () => {
+test("counts the rows of every table in every schema of the database, each named <schema>.<table>", async () => {
   await sql`create schema "index"; create table "index".note (id int); insert into "index".note values (1), (2);
-    create table "index".empty (id int); create table public.other (id int); insert into public.other values (1);`.execute(
+    create table "index".empty (id int); create schema account; create table account.account (id int);
+    insert into account.account values (1); create table public.other (id int); insert into public.other values (1);`.execute(
     memory.database,
   );
-  expect(await tableCounts(memory.database)).toEqual({ empty: 0, note: 2 });
+  expect(await tableCounts(memory.database)).toEqual({
+    "account.account": 1,
+    "index.empty": 0,
+    "index.note": 2,
+    "public.other": 1,
+  });
 });
 
 test("stores the dump compressed and encrypted, with a manifest of its tables, both named by one UUIDv7 of its time", async () => {

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { dumpDatabase, restorableSql } from "@sharadox/database-web-library/backup-dump";
 
-test("asks pg_dump for the index schema as plain INSERTs, without owners or grants, the password kept off the command", async () => {
+test("asks pg_dump for every schema as plain INSERTs, without owners or grants, the password kept off the command", async () => {
   const calls: { command: string; arguments: string[]; environment: Record<string, string | undefined> }[] = [];
   const sql = await dumpDatabase("postgresql://user:secret@example.neon.tech/neondb?sslmode=require", {
     run: async (command, given, environment) => {
@@ -11,13 +11,7 @@ test("asks pg_dump for the index schema as plain INSERTs, without owners or gran
   });
   expect(new TextDecoder().decode(sql)).toBe("-- dump\n");
   expect(calls[0]!.command).toBe("pg_dump");
-  expect(calls[0]!.arguments).toEqual([
-    "--schema=index",
-    "--inserts",
-    "--no-owner",
-    "--no-privileges",
-    "--quote-all-identifiers",
-  ]);
+  expect(calls[0]!.arguments).toEqual(["--inserts", "--no-owner", "--no-privileges", "--quote-all-identifiers"]);
   expect(calls[0]!.arguments.join(" ")).not.toContain("secret");
   expect(calls[0]!.environment).toEqual({
     PGHOST: "example.neon.tech",

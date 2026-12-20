@@ -29,11 +29,13 @@ pnpm add -D @electric-sql/pglite   # for createMemoryDatabase in tests
 
 Each export has its own entry point (`@sharadox/database-web-library/<name>`).
 
-### `database`: `createDatabase<Schema>({ connectionString })` → `Kysely<Schema>`
+### `database`: `createDatabase<Schema>({ connectionString, schema? })` → `Kysely<Schema>`
 
-The production database over a Neon pool. Nothing connects until the first query. Every connection gets the search
-path `index, public`: every Sharadox database keeps its tables in schema `index`, and `public` stays second so a new
-database still works before its first migration moves everything into `index`.
+The production database over a Neon pool. Nothing connects until the first query. A domain's applications share one
+database, each in its own schema (`index` for the main site, `account` for the account system, the product's name for
+any other application). Every connection gets the search path `<schema>, public`: `schema` defaults to `index`, and
+`public` stays second so a new database still works before its first migration moves everything out of it. A schema
+that isn't a plain lowercase name throws.
 
 ```ts
 import { createDatabase } from "@sharadox/database-web-library/database";
@@ -125,15 +127,16 @@ Generate them in code with `uuidVersion7` from `@sharadox/web-library` when the 
 A daily, encrypted copy of the production database in an S3 bucket nobody can empty, and a monthly proof that it
 restores. The pieces, usable on their own:
 
-- `dumpDatabase(url, { program?, run? })` (`backup-dump`): `pg_dump` of schema `index` as plain INSERTs, without
+- `dumpDatabase(url, { program?, run? })` (`backup-dump`): `pg_dump` of every schema as plain INSERTs, without
   owners or grants (needs `pg_dump` of the server's major version or later). The address goes in libpq's environment (`PGHOST`, `PGPASSWORD`…), never
   on the command line. `restorableSql(dump)` drops psql's own commands (`\restrict`), the public schema's creation and Neon's own column
-  options, and keeps `CREATE SCHEMA "index"`, so any empty Postgres can replay it.
+  options, and keeps creating every other schema (`CREATE SCHEMA "account"`…), so any empty Postgres can replay it.
 - `encryptBackup(bytes, key)`, `decryptBackup(bytes, key)` (`backup-encrypt`): AES-256-GCM under
   `BACKUP_ENCRYPTION_KEY` (at least 32 characters, kept apart from the backups); any change is detected.
 - `backUpDatabase({ dump, counts, storage, key, now? })` (`database-back-up`): gzip, encrypt, store
   `<UUIDv7>.sql.gz.enc` and its manifest `<UUIDv7>.json` (the UUIDv7 carries the time) (time, size, SHA-256, rows per table).
-  `tableCounts(database)` gives the rows per table of schema `index` (schema-qualified).
+  `tableCounts(database)` gives the rows per table of every schema, named `<schema>.<table>` (Postgres's own schemas
+  left out).
 - `restoreDrill({ storage, key, into })` (`restore-drill`): the newest backup, checked against its SHA-256,
   decrypted, replayed into an empty database (`createMemoryDatabase()`), and every table's rows compared with the
   manifest → `{ ok, createdAt, tables: [{ table, expected, restored }] }`.
