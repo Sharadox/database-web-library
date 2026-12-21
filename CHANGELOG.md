@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.8.0
+
+One database error reader for every library: `databaseErrorCode(error)` (`database-error-code`) answers the SQLSTATE code of a database error (`23505`, `23503`, `23P01`…), or undefined for anything else thrown.
+
 ## 0.7.0
 
 One transaction helper for every library: `inTransaction(database, work)` (`transaction`) runs `work` in the transaction the database already is, or a new one, so a function is all or nothing and still joins its caller's.
