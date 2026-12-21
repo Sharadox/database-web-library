@@ -2,9 +2,7 @@ import { createHash } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { MigrationError } from "@sharadox/database-web-library/migration-error";
 import type { MigrateOptions, Migration } from "@sharadox/database-web-library/migration/type";
-
-/** A table name `migrate` accepts: plain lowercase, so it never needs quoting. */
-const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
+import { IDENTIFIER } from "@sharadox/database-web-library/identifier";
 
 /** Record tables made before every row had an id get one: a UUIDv7 primary key, with names kept unique. */
 async function addRecordIds<Schema>(transaction: Kysely<Schema>, table: string): Promise<void> {

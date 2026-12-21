@@ -77,6 +77,85 @@ await migrate(database, await readMigrations(new URL("../../migration/", import.
 `{ name: "MigrationError", code, message }`, with `code` one of `invalid-name`, `duplicate`, `changed`, `missing` or
 `out-of-order`.
 
+### Schema helpers: the database rules for any schema
+
+Each application's schema keeps the same rules (see [Ids](#ids) and the workspace's Database rules): who made and last
+changed each row, one table per type, and times that come after their row's creation. These helpers write that SQL
+for a migration, as text: every name in it must be a plain identifier (checked; anything else throws), and nothing in
+it is a value. The functions go in the schema and pin their search path to it; the per-table helpers call them
+unqualified, so a migration runs them with that schema first in its search path (a `createDatabase({ schema })` connection has it: `<schema>, public`, which finds a schema created in the same migration). For the schema `account`, they write
+the account system's own functions and checks, word for word.
+
+```ts
+import { auditMigration } from "@sharadox/database-web-library/audit-migration";
+import { typeCountMigration } from "@sharadox/database-web-library/type-count-migration";
+import { afterCreatedMigration } from "@sharadox/database-web-library/after-created-migration";
+import { createTypeTable } from "@sharadox/database-web-library/type-table-create";
+import { createTypeCheck } from "@sharadox/database-web-library/type-check-create";
+import { createAfterCreatedCheck } from "@sharadox/database-web-library/after-created-check-create";
+
+export const platformMigrations = [
+  {
+    name: "0001-schema",
+    sql: `
+      create schema platform;
+      ${auditMigration({ schema: "platform", actorTable: "account.application_account" })}
+      ${typeCountMigration("platform")}
+      ${afterCreatedMigration("platform")}
+      create table party (id uuid primary key default uuidv7() check (uuid_extract_version(id) = 7), name text not null);
+      select audit_columns('party');
+      ${createTypeTable("party_person", "party")}
+      ${createTypeTable("party_company", "party")}
+      ${createTypeCheck("party", ["party_person", "party_company"], "exactly-one")}`,
+  },
+];
+```
+
+#### `audit-migration`: `auditMigration({ schema, actorTable, actorSetting? })` → SQL
+
+Creates (or replaces) `<schema>.audit_row()` and `<schema>.audit_columns(target text)`. `select audit_columns('job')`
+gives a table `created_at`, `created_by`, `last_updated_at` and `last_updated_by` (the `_by` columns reference
+`actorTable`, `ON DELETE SET NULL`; an existing `created_at` stays, otherwise it is filled from the UUIDv7 ids) and
+the `audit` trigger: an insert records who acts and leaves the last change empty; an update records now and who acts,
+and never changes the creation; a change of nothing but the `_by` columns is no update. Who acts is the transaction
+setting `actorSetting` (`<schema>.actor` by default), set with `select set_config('<schema>.actor', $1, true)`;
+unset means a system job (null).
+
+#### `type-count-migration`: `typeCountMigration(schema)` → SQL
+
+Creates (or replaces) `<schema>.type_count_check()`, the constraint trigger function behind `createTypeCheck`.
+
+#### `type-table-create`: `createTypeTable(table, thing, { column? })` → SQL
+
+A table giving a thing one type, or one present value: a UUIDv7 `id`, `column` (`<thing>_id` by default; required
+when `thing` names its schema) unique and `ON DELETE CASCADE`, and `audit_columns`.
+
+#### `type-check-create`: `createTypeCheck(table, types, rule, { column?, name? })` → SQL
+
+How many rows a thing has among its type tables, checked at commit (a type can be switched inside one transaction):
+`rule` is `exactly-one`, `at-least-one` or `at-most-one` (`TypeCountRule`). Deferrable constraint triggers: one on
+the thing when it is made (`name`, `<table>_type` by default; none for `at-most-one`) and `<type table>_type` on each
+type table. A count the rule refuses fails the commit with code `23514` and `<table> has <count> type rows (<rule>)`.
+`column` is `<table>_id` by default.
+
+#### `after-created-migration`: `afterCreatedMigration(schema)` → SQL
+
+Creates (or replaces) `<schema>.after_created_check()`, the trigger function behind `createAfterCreatedCheck`.
+
+#### `after-created-check-create`: `createAfterCreatedCheck({ table, column, parentTable, timeColumn, message?, name? })` → SQL
+
+A time (`timeColumn`, an expiry or an end) that must come after the creation of the row it hangs on (`column` names it
+in `parentTable`, which has `created_at` and may name its schema): a trigger before every insert and update refuses
+anything else with code `23514` and `message` (`<timeColumn> comes after the <parentTable> is created` by default).
+`name` is `<table>_after_created` by default. (The account system keeps its own `after_creation`, written for its two
+tables before this helper existed.)
+
+#### `identifier`: `IDENTIFIER`, `checkIdentifier(value, kind, { qualified? })` → `value`
+
+`IDENTIFIER` is a plain Postgres identifier (`/^[a-z_][a-z0-9_]{0,62}$/`). `checkIdentifier` returns `value` when it is
+one (with its schema when `qualified` is `true`; always with one when `"always"`), and throws
+`"<value>" is not a plain <kind> name` otherwise.
+
 ### `memory-database`: `createMemoryDatabase<Schema>()` → `{ database, close }`
 
 A fresh, empty Postgres 18 in memory, behind the same Kysely, for unit tests. It needs `@electric-sql/pglite`.

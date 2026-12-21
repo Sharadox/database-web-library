@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.6.0
+
+Schema helpers: the database rules for any schema. `auditMigration` (the audit trigger and `audit_columns`, with the actor table and setting given), `typeCountMigration` and `createTypeCheck` (how many rows a thing has among its type tables, checked at commit), `createTypeTable`, `afterCreatedMigration` and `createAfterCreatedCheck` (a time after its row's creation), and `checkIdentifier` (plain names only, now also behind `createDatabase` and `migrate`). For the schema `account` they write the account system's own SQL, word for word.
+
 ## 0.5.0
 
 One database per domain, one schema per application: `createDatabase` takes the application's `schema` (default `index`, the main site's; `account` for the account system) and gives every connection the search path `<schema>, public`; `dumpDatabase` dumps every schema, and `tableCounts` (with the restore drill) counts every table of every schema as `<schema>.<table>` (a manifest made before 0.5.0 names tables without their schema).

@@ -1,9 +1,7 @@
 import { Pool, type PoolClient } from "@neondatabase/serverless";
 import { Kysely, PostgresDialect } from "kysely";
 import type { DatabaseConfiguration } from "@sharadox/database-web-library/database-configuration/type";
-
-/** A schema name `createDatabase` accepts: plain lowercase, so it is safe inside the quoted search path. */
-const SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
+import { checkIdentifier } from "@sharadox/database-web-library/identifier";
 
 /**
  * The production database: Kysely, typed by the schema, over a Neon connection pool (Postgres over WebSockets, made
@@ -20,7 +18,8 @@ const SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
  * const account = await database.selectFrom("account").selectAll().where("id", "=", id).executeTakeFirst();
  */
 export function createDatabase<Schema>({ connectionString, schema = "index" }: DatabaseConfiguration): Kysely<Schema> {
-  if (!SCHEMA.test(schema)) throw new Error(`"${schema}" is not a plain schema name`);
+  // Plain lowercase, so it is safe inside the quoted search path.
+  checkIdentifier(schema, "schema");
   const pool = new Pool({ connectionString });
   // Sent before the connection's first query; if it fails, the connection is broken and that query says so.
   pool.on("connect", (client: PoolClient) => {
