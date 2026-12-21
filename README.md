@@ -156,6 +156,19 @@ tables before this helper existed.)
 one (with its schema when `qualified` is `true`; always with one when `"always"`), and throws
 `"<value>" is not a plain <kind> name` otherwise.
 
+### `transaction`: `inTransaction(database, work)` → what `work` answers
+
+Runs `work` in a transaction: the one `database` already is, or a new one (Postgres transactions don't nest). A
+function wrapped in it is all or nothing on its own and still joins its caller's transaction, whose rollback then
+undoes it too. A throw rolls a new transaction back and is passed on.
+
+```ts
+await inTransaction(database, async (transaction) => {
+  await transaction.insertInto("access").values(row).execute();
+  await transaction.insertInto("access_action").values(actions).execute();
+});
+```
+
 ### `memory-database`: `createMemoryDatabase<Schema>()` → `{ database, close }`
 
 A fresh, empty Postgres 18 in memory, behind the same Kysely, for unit tests. It needs `@electric-sql/pglite`.

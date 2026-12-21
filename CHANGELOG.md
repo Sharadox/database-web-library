@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.7.0
+
+One transaction helper for every library: `inTransaction(database, work)` (`transaction`) runs `work` in the transaction the database already is, or a new one, so a function is all or nothing and still joins its caller's.
+
 ## 0.6.0
 
 Schema helpers: the database rules for any schema. `auditMigration` (the audit trigger and `audit_columns`, with the actor table and setting given), `typeCountMigration` and `createTypeCheck` (how many rows a thing has among its type tables, checked at commit), `createTypeTable`, `afterCreatedMigration` and `createAfterCreatedCheck` (a time after its row's creation), and `checkIdentifier` (plain names only, now also behind `createDatabase` and `migrate`). For the schema `account` they write the account system's own SQL, word for word.
