@@ -169,6 +169,21 @@ await inTransaction(database, async (transaction) => {
 });
 ```
 
+### `database-error-code`: `databaseErrorCode(error)` → SQLSTATE code or `undefined`
+
+The SQLSTATE code of a database error (`23505` for a unique key, `23503` for a foreign key, `23P01` for an
+overlap), or `undefined` for anything else thrown (a code that isn't a string included). A library turns the codes
+it expects into its own refusal and passes every other error on.
+
+```ts
+try {
+  await database.insertInto("team").values(row).execute();
+} catch (error) {
+  if (databaseErrorCode(error) === "23505") throw new ScheduleRefusal("identifier-taken");
+  throw error;
+}
+```
+
 ### `memory-database`: `createMemoryDatabase<Schema>()` → `{ database, close }`
 
 A fresh, empty Postgres 18 in memory, behind the same Kysely, for unit tests. It needs `@electric-sql/pglite`.

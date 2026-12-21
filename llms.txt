@@ -16,6 +16,7 @@
   - /after-created-check-create: createAfterCreatedCheck({ table, column, parentTable, timeColumn, message = "<timeColumn> comes after the <parentTable> is created", name = "<table>_after_created" }) → trigger before insert or update refusing (23514, message) timeColumn <= parentTable.created_at; parentTable may be schema-qualified
   - /identifier: IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/; checkIdentifier(value, kind, { qualified?: boolean | "always" }) → value, or throws "\"<value>\" is not a plain <kind> name"
 - /transaction: inTransaction(database, work) → what work answers; runs work in the transaction database already is (isTransaction), or a new one; joins, never nests; a throw rolls a new one back and is passed on
+- /database-error-code: databaseErrorCode(error: unknown) → string | undefined; the SQLSTATE code (error.code when a string: 23505 unique, 23503 foreign key, 23P01 overlap), undefined for anything else
 - /memory-database: createMemoryDatabase<Schema>() → { database: Kysely<Schema>, close() }: fresh Postgres 18 in memory; needs @electric-sql/pglite (optional peer)
 - /pglite-pool: pglitePool(pglite) → Kysely PostgresPool; one connection at a time; no-parameter queries may hold several statements (exec), result = last
 - /es-lint-plugin: databaseEsLintPlugin (configs.recommended enables "@sharadox/database/no-raw-sql"), noRawSql: reports sql.raw, sql.lit, CompiledQuery.raw, .unsafe(), .query() with SQL built by + or `${}`
