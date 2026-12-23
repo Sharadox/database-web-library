@@ -18,8 +18,8 @@ importers:
         specifier: ^1.2.0
         version: 1.2.0
       '@sharadox/web-library':
-        specifier: ^0.11.1
-        version: 0.11.1
+        specifier: 0.12.1-development.75
+        version: 0.12.1-development.75
       kysely:
         specifier: ^0.28.19
         version: 0.28.19
@@ -575,8 +575,8 @@ packages:
       '@vitest/coverage-v8': '>=5'
       vitest: '>=5'
 
-  '@sharadox/web-library@0.11.1':
-    resolution: {integrity: sha512-8DZLPOh45wG/e0sdfR+dKEX33pOZzV5bNOfPS5MwQTu41mj+NyE4OWqO2XElacMUSA1EBhGF4Gpt5XVz/NWsaQ==}
+  '@sharadox/web-library@0.12.1-development.75':
+    resolution: {integrity: sha512-tZkCu33NPCYqVNbh+B5Qygvqd9FqkmNjNJQHd7LPuaJ8WrK8+ekDWXc6moPE/EMhYGE0YiIvd4DhOH45w99tyw==}
     engines: {node: '>=26'}
 
   '@shikijs/engine-oniguruma@3.23.0':
@@ -2149,7 +2149,7 @@ snapshots:
       - oxc-transform-react
       - vite
 
-  '@sharadox/web-library@0.11.1': {}
+  '@sharadox/web-library@0.12.1-development.75': {}
 
   '@shikijs/engine-oniguruma@3.23.0':
     dependencies:

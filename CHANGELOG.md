@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.8.1
+
+Uses web-library 0.12.1-development.75, so the Luis Pires Decor sites install one copy of it.
+
 ## 0.8.0
 
 One database error reader for every library: `databaseErrorCode(error)` (`database-error-code`) answers the SQLSTATE code of a database error (`23505`, `23503`, `23P01`…), or undefined for anything else thrown.
