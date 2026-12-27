@@ -1,8 +1,10 @@
-import { sql } from "kysely";
+import { createHash } from "node:crypto";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createMemoryDatabase } from "@sharadox/database-web-library/memory-database";
 import type { MemoryDatabase } from "@sharadox/database-web-library/memory-database/type";
 import { migrate } from "@sharadox/database-web-library/migration";
+import type { CodeMigration } from "@sharadox/database-web-library/migration/type";
 
 const note = {
   name: "0001-note",
@@ -123,4 +125,136 @@ test("adds the id to a record table made before ids, keeping names unique", asyn
   await expect(
     sql`insert into schema_migration (name, checksum) values (${"0001-note"}, ${"y"})`.execute(memory.database),
   ).rejects.toThrow(/unique/);
+});
+
+const noteCount = async (database: Kysely<unknown>) =>
+  (await sql<{ count: number }>`select count(*)::integer as count from note`.execute(database)).rows[0]!.count;
+
+const records = async (table = "schema_migration") =>
+  (
+    await sql<{
+      name: string;
+      checksum: string;
+    }>`select name, checksum from ${sql.table(table)} order by name`.execute(memory.database)
+  ).rows;
+
+const seed: CodeMigration<{ texts: string[] }> = {
+  name: "0002-note-seed",
+  checksum: "1",
+  run: async (transaction, { texts }) => {
+    for (const text of texts) await sql`insert into note (text) values (${text})`.execute(transaction);
+  },
+};
+const third = { name: "0003-note-time", sql: time.sql };
+
+test("runs a code migration once, in order between SQL ones, seeing the tables made before it", async () => {
+  const order: string[] = [];
+  const watched: CodeMigration<{ texts: string[] }> = {
+    ...seed,
+    run: async (transaction, context) => {
+      order.push(`run with ${await noteCount(transaction)} notes`);
+      await seed.run(transaction, context);
+    },
+  };
+  const context = { texts: ["first", "second"] };
+  expect(await migrate(memory.database, [note, watched, third], { context })).toEqual([
+    "0001-note",
+    "0002-note-seed",
+    "0003-note-time",
+  ]);
+  expect(order).toEqual(["run with 0 notes"]);
+  expect(await noteCount(memory.database)).toBe(2);
+  expect(await migrate(memory.database, [note, watched, third], { context })).toEqual([]);
+  expect(order).toHaveLength(1);
+  expect(await records()).toEqual([
+    { name: "0001-note", checksum: createHash("sha256").update(note.sql).digest("hex") },
+    { name: "0002-note-seed", checksum: "code:1" },
+    { name: "0003-note-time", checksum: createHash("sha256").update(third.sql).digest("hex") },
+  ]);
+});
+
+test("runs a code migration in the same transaction: a failure rolls back everything, and nothing is recorded", async () => {
+  const failing: CodeMigration = {
+    name: "0002-note-fail",
+    checksum: "1",
+    run: async (transaction) => {
+      await sql`insert into note (text) values (${"half done"})`.execute(transaction);
+      throw new Error("the code failed");
+    },
+  };
+  await expect(migrate(memory.database, [note, failing])).rejects.toThrow("the code failed");
+  expect(await tables()).toEqual([]);
+});
+
+test("rolls back an earlier code migration when a later SQL one fails", async () => {
+  const broken = { name: "0003-broken", sql: "alter table missing add column x int;" };
+  await migrate(memory.database, [note]);
+  await expect(migrate(memory.database, [note, seed, broken], { context: { texts: ["kept?"] } })).rejects.toThrow();
+  expect(await noteCount(memory.database)).toBe(0);
+  expect((await records()).map(({ name }) => name)).toEqual(["0001-note"]);
+});
+
+test("refuses a code migration whose checksum changed after it was applied, without running it", async () => {
+  await migrate(memory.database, [note, seed], { context: { texts: ["once"] } });
+  await expect(
+    migrate(memory.database, [note, { ...seed, checksum: "2" }], { context: { texts: ["twice"] } }),
+  ).rejects.toMatchObject({ code: "changed" });
+  expect(await noteCount(memory.database)).toBe(1);
+});
+
+test("refuses a code migration that replaced an SQL migration of the same name, and the reverse", async () => {
+  await migrate(memory.database, [note]);
+  const replaced: CodeMigration = {
+    name: "0001-note",
+    checksum: createHash("sha256").update(note.sql).digest("hex"),
+    run: async () => {},
+  };
+  await expect(migrate(memory.database, [replaced])).rejects.toMatchObject({ code: "changed" });
+  await migrate(memory.database, [note, seed], { context: { texts: [] } });
+  await expect(migrate(memory.database, [note, { name: seed.name, sql: "code:1" }])).rejects.toMatchObject({
+    code: "changed",
+  });
+});
+
+test("refuses a code migration without a checksum before running anything", async () => {
+  await expect(
+    migrate(memory.database, [note, { ...seed, checksum: " " }], { context: { texts: [] } }),
+  ).rejects.toMatchObject({
+    code: "invalid-checksum",
+  });
+  expect(await tables()).toEqual([]);
+});
+
+test("refuses a new code migration numbered before one already applied", async () => {
+  await migrate(memory.database, [note, time]);
+  const late: CodeMigration = { name: "0001-late", checksum: "1", run: async () => {} };
+  await expect(migrate(memory.database, [late, note, time])).rejects.toMatchObject({ code: "out-of-order" });
+});
+
+test("runs code migrations on a connection with its own search path, as the application runners call it", async () => {
+  await sql`create schema shop`.execute(memory.database);
+  const applied = await memory.database.connection().execute(async (connection) => {
+    await sql`select set_config('search_path', 'shop, public', false)`.execute(connection);
+    const where: CodeMigration = {
+      name: "0002-where",
+      checksum: "1",
+      run: async (transaction) => {
+        const { rows } = await sql<{ schema: string }>`select current_schema() as schema`.execute(transaction);
+        await sql`insert into note (text) values (${rows[0]!.schema})`.execute(transaction);
+      },
+    };
+    return migrate(connection, [note, where], { table: "shop_migration" });
+  });
+  expect(applied).toEqual(["0001-note", "0002-where"]);
+  expect(
+    (await sql<{ text: string }>`select text from shop.note`.execute(memory.database)).rows.map(({ text }) => text),
+  ).toEqual(["shop"]);
+});
+
+test("gives a code migration the transaction itself, so libraries that join a transaction join this one", async () => {
+  const seen: boolean[] = [];
+  await migrate(memory.database, [
+    { name: "0001-transaction", checksum: "1", run: async (transaction) => void seen.push(transaction.isTransaction) },
+  ]);
+  expect(seen).toEqual([true]);
 });

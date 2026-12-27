@@ -8,8 +8,8 @@ values out of SQL text.
 - **No SQL injection by construction:** values always travel as bound parameters. The `no-raw-sql` ESLint rule
   reports the few calls that could send unchecked text (`sql.raw`, `sql.lit`, `.unsafe()`, SQL built with `+` or
   `${…}`).
-- **Migrations:** plain `.sql` files, run forward only, all or none, behind a lock, refused when an applied one was
-  edited, removed or overtaken.
+- **Migrations:** plain `.sql` files (or code, for changes SQL can't make), run forward only, all or none, behind a
+  lock, refused when an applied one was edited, removed or overtaken.
 - **Tests without a server:** `createMemoryDatabase()` is a real Postgres 18 in memory (PGlite).
 
 ## Install
@@ -50,15 +50,55 @@ const account = await database.selectFrom("account").selectAll().where("id", "="
 Reads `DATABASE_URL`, which must start with `postgres://` or `postgresql://`. The error names the variable, never its
 value.
 
-### `migration`: `migrate(database, migrations, { table = "schema_migration" })` → names applied
+### `migration`: `migrate(database, migrations, { table = "schema_migration", context })` → names applied
 
 Applies, in order and in one transaction, the migrations not applied yet. Each is recorded with a SHA-256 of its
 SQL, under a UUIDv7 `id` like every other row (a record table made before ids gets one). Throws `MigrationError` with one of these codes:
 
-- `changed`: an applied migration was edited;
+- `changed`: an applied migration was edited (a code migration's checksum changed);
 - `missing`: an applied migration was removed;
 - `out-of-order`: a new migration is numbered before one already applied;
-- `invalid-name`: the record table's name isn't plain.
+- `invalid-name`: the record table's name isn't plain;
+- `invalid-checksum`: a code migration's checksum is blank (checked before anything runs).
+
+`migrations` mixes two kinds, `readonly (Migration | CodeMigration<Context>)[]`:
+
+- **`Migration`** `{ name, sql }`: SQL text, recorded with its SHA-256.
+- **`CodeMigration<Context>`** `{ name, checksum, run(transaction, context) }`: a function, for a change SQL can't
+  make (encrypting a column with keys the database never sees). `run` gets `migrate`'s own transaction (a Kysely
+  `Transaction`, `isTransaction` true, so a library that joins its caller's transaction joins this one) after every
+  migration before it, and `options.context` (anything the caller passes: a keyring, a client; `undefined` when left
+  out). Code can't be hashed reliably, so `checksum` is a fixed version string its author sets (`"1"`), recorded as
+  `code:<checksum>`: it never runs again once recorded, and a later run whose checksum differs is refused (`changed`),
+  as an edited SQL migration is. A throw rolls back the whole run, its own work and every migration of the run, and
+  records nothing. A code migration that replaces an SQL one of the same name (or the reverse) is `changed` too.
+
+```ts
+import { migrate } from "@sharadox/database-web-library/migration";
+import type { CodeMigration, Migration } from "@sharadox/database-web-library/migration/type";
+import { encryptColumn } from "@sharadox/field-encryption-web-library/column-encrypt";
+import type { FieldKeyring } from "@sharadox/field-encryption-web-library/field-keyring/type";
+
+const emailEncrypt: CodeMigration<{ keyring: FieldKeyring }> = {
+  name: "0019-field-encryption",
+  checksum: "1",
+  run: async (transaction, { keyring }) => {
+    await encryptColumn(transaction, {
+      schema: "account",
+      table: "email",
+      column: "address",
+      keyring,
+      index: { unique: true, normalize: "lowercase" },
+    });
+  },
+};
+
+const migrations: (Migration | CodeMigration<{ keyring: FieldKeyring }>)[] = [...sqlMigrations, emailEncrypt];
+await migrate(database, migrations, { table: "account_migration", context: { keyring } });
+```
+
+Mind what a code migration leaves on the transaction for the migrations after it in the same run: `encryptColumn`
+sets `set constraints all immediate`, so deferred constraint triggers are checked row by row until the run commits.
 
 ### `migration-file`: `readMigrations(folder: URL | string)` → `Migration[]`
 
@@ -74,8 +114,8 @@ await migrate(database, await readMigrations(new URL("../../migration/", import.
 
 ### `migration-error`: `MigrationError`
 
-`{ name: "MigrationError", code, message }`, with `code` one of `invalid-name`, `duplicate`, `changed`, `missing` or
-`out-of-order`.
+`{ name: "MigrationError", code, message }`, with `code` one of `invalid-name`, `duplicate`, `invalid-checksum`,
+`changed`, `missing` or `out-of-order`.
 
 ### Schema helpers: the database rules for any schema
 
