@@ -2,6 +2,10 @@
 
 What changed in each version of `@sharadox/database-web-library`, newest first.
 
+## 0.9.0
+
+Code migrations: a migration may be a function (`{ name, checksum, run(transaction, context) }`) run in migrate's own transaction, in order with the SQL ones, recorded as `code:<checksum>`, never run twice, refused when its checksum changes; `migrate` passes `options.context` to it. SQL migrations and their checksums are unchanged.
+
 ## 0.8.1
 
 Uses web-library 0.12.1-development.75, so the Luis Pires Decor sites install one copy of it.
