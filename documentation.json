@@ -1,0 +1,1210 @@
+{
+  "name": "@sharadox/database-web-library",
+  "description": "Typed, injection-safe Postgres for web applications: queries, migrations, backups and restore drills.",
+  "homepage": "https://sharadox.com/en/documentation/database-web-library",
+  "install": "pnpm add @sharadox/database-web-library",
+  "guide": "Typed, injection-safe Postgres for web applications: [Kysely](https://kysely.dev) queries over a\n[Neon](https://neon.tech) pool, forward-only SQL migrations, a Postgres in memory for tests, and a lint rule that keeps\nvalues out of SQL text.\n\n- **Typed:** queries are checked against the schema's TypeScript types.\n- **No SQL injection by construction:** values always travel as bound parameters. The `no-raw-sql` ESLint rule\n  reports the few calls that could send unchecked text (`sql.raw`, `sql.lit`, `.unsafe()`, SQL built with `+` or\n  `${…}`).\n- **Migrations:** plain `.sql` files (or code, for changes SQL can't make), run forward only, all or none, behind a\n  lock, refused when an applied one was edited, removed or overtaken.\n- **Tests without a server:** `createMemoryDatabase()` is a real Postgres 18 in memory (PGlite).\n\n## Configuration\n\n| Variable       | Meaning                                                                                     |\n| -------------- | ------------------------------------------------------------------------------------------- |\n| `DATABASE_URL` | `postgresql://…` address (set by Vercel's Neon integration). A secret: it holds a password. |\n\n## API\n\nEach export has its own entry point (`@sharadox/database-web-library/<name>`).\n\n### `database`: `createDatabase<Schema>({ connectionString, schema? })` → `Kysely<Schema>`\n\nThe production database over a Neon pool. Nothing connects until the first query. A domain's applications share one\ndatabase, each in its own schema (`index` for the main site, `account` for the account system, the product's name for\nany other application). Every connection gets the search path `<schema>, public`: `schema` defaults to `index`, and\n`public` stays second so a new database still works before its first migration moves everything out of it. A schema\nthat isn't a plain lowercase name throws.\n\n```ts\nimport { createDatabase } from \"@sharadox/database-web-library/database\";\nimport { readDatabaseConfiguration } from \"@sharadox/database-web-library/database-configuration\";\n\nconst database = createDatabase<Schema>(readDatabaseConfiguration());\nconst account = await database.selectFrom(\"account\").selectAll().where(\"id\", \"=\", id).executeTakeFirst();\n```\n\n### `database-configuration`: `readDatabaseConfiguration(environment = process.env)` → `{ connectionString }`\n\nReads `DATABASE_URL`, which must start with `postgres://` or `postgresql://`. The error names the variable, never its\nvalue.\n\n### `migration`: `migrate(database, migrations, { table = \"schema_migration\", context })` → names applied\n\nApplies, in order and in one transaction, the migrations not applied yet. Each is recorded with a SHA-256 of its\nSQL, under a UUIDv7 `id` like every other row (a record table made before ids gets one). Throws `MigrationError` with one of these codes:\n\n- `changed`: an applied migration was edited (a code migration's checksum changed);\n- `missing`: an applied migration was removed;\n- `out-of-order`: a new migration is numbered before one already applied;\n- `invalid-name`: the record table's name isn't plain;\n- `invalid-checksum`: a code migration's checksum is blank (checked before anything runs).\n\n`migrations` mixes two kinds, `readonly (Migration | CodeMigration<Context>)[]`:\n\n- **`Migration`** `{ name, sql }`: SQL text, recorded with its SHA-256.\n- **`CodeMigration<Context>`** `{ name, checksum, run(transaction, context) }`: a function, for a change SQL can't\n  make (encrypting a column with keys the database never sees). `run` gets `migrate`'s own transaction (a Kysely\n  `Transaction`, `isTransaction` true, so a library that joins its caller's transaction joins this one) after every\n  migration before it, and `options.context` (anything the caller passes: a keyring, a client; `undefined` when left\n  out). Code can't be hashed reliably, so `checksum` is a fixed version string its author sets (`\"1\"`), recorded as\n  `code:<checksum>`: it never runs again once recorded, and a later run whose checksum differs is refused (`changed`),\n  as an edited SQL migration is. A throw rolls back the whole run, its own work and every migration of the run, and\n  records nothing. A code migration that replaces an SQL one of the same name (or the reverse) is `changed` too.\n\n```ts\nimport { migrate } from \"@sharadox/database-web-library/migration\";\nimport type { CodeMigration, Migration } from \"@sharadox/database-web-library/migration/type\";\nimport { encryptColumn } from \"@sharadox/field-encryption-web-library/column-encrypt\";\nimport type { FieldKeyring } from \"@sharadox/field-encryption-web-library/field-keyring/type\";\n\nconst emailEncrypt: CodeMigration<{ keyring: FieldKeyring }> = {\n  name: \"0019-field-encryption\",\n  checksum: \"1\",\n  run: async (transaction, { keyring }) => {\n    await encryptColumn(transaction, {\n      schema: \"account\",\n      table: \"email\",\n      column: \"address\",\n      keyring,\n      index: { unique: true, normalize: \"lowercase\" },\n    });\n  },\n};\n\nconst migrations: (Migration | CodeMigration<{ keyring: FieldKeyring }>)[] = [...sqlMigrations, emailEncrypt];\nawait migrate(database, migrations, { table: \"account_migration\", context: { keyring } });\n```\n\nMind what a code migration leaves on the transaction for the migrations after it in the same run: `encryptColumn`\nsets `set constraints all immediate`, so deferred constraint triggers are checked row by row until the run commits.\n\n### `migration-file`: `readMigrations(folder: URL | string)` → `Migration[]`\n\nReads `<four digits>-<kebab-case>.sql` files in number order and ignores other files. A badly named `.sql` file is\nrefused with `invalid-name`, a repeated number with `duplicate`.\n\n```ts\nimport { migrate } from \"@sharadox/database-web-library/migration\";\nimport { readMigrations } from \"@sharadox/database-web-library/migration-file\";\n\nawait migrate(database, await readMigrations(new URL(\"../../migration/\", import.meta.url)));\n```\n\n### `migration-error`: `MigrationError`\n\n`{ name: \"MigrationError\", code, message }`, with `code` one of `invalid-name`, `duplicate`, `invalid-checksum`,\n`changed`, `missing` or `out-of-order`.\n\n### Schema helpers: the database rules for any schema\n\nEach application's schema keeps the same rules (see [Ids](#ids) and the workspace's Database rules): who made and last\nchanged each row, one table per type, and times that come after their row's creation. These helpers write that SQL\nfor a migration, as text: every name in it must be a plain identifier (checked; anything else throws), and nothing in\nit is a value. The functions go in the schema and pin their search path to it; the per-table helpers call them\nunqualified, so a migration runs them with that schema first in its search path (a `createDatabase({ schema })` connection has it: `<schema>, public`, which finds a schema created in the same migration). For the schema `account`, they write\nthe account system's own functions and checks, word for word.\n\n```ts\nimport { auditMigration } from \"@sharadox/database-web-library/audit-migration\";\nimport { typeCountMigration } from \"@sharadox/database-web-library/type-count-migration\";\nimport { afterCreatedMigration } from \"@sharadox/database-web-library/after-created-migration\";\nimport { createTypeTable } from \"@sharadox/database-web-library/type-table-create\";\nimport { createTypeCheck } from \"@sharadox/database-web-library/type-check-create\";\nimport { createAfterCreatedCheck } from \"@sharadox/database-web-library/after-created-check-create\";\n\nexport const platformMigrations = [\n  {\n    name: \"0001-schema\",\n    sql: `\n      create schema platform;\n      ${auditMigration({ schema: \"platform\", actorTable: \"account.application_account\" })}\n      ${typeCountMigration(\"platform\")}\n      ${afterCreatedMigration(\"platform\")}\n      create table party (id uuid primary key default uuidv7() check (uuid_extract_version(id) = 7), name text not null);\n      select audit_columns('party');\n      ${createTypeTable(\"party_person\", \"party\")}\n      ${createTypeTable(\"party_company\", \"party\")}\n      ${createTypeCheck(\"party\", [\"party_person\", \"party_company\"], \"exactly-one\")}`,\n  },\n];\n```\n\n#### `audit-migration`: `auditMigration({ schema, actorTable, actorSetting? })` → SQL\n\nCreates (or replaces) `<schema>.audit_row()` and `<schema>.audit_columns(target text)`. `select audit_columns('job')`\ngives a table `created_at`, `created_by`, `last_updated_at` and `last_updated_by` (the `_by` columns reference\n`actorTable`, `ON DELETE SET NULL`; an existing `created_at` stays, otherwise it is filled from the UUIDv7 ids) and\nthe `audit` trigger: an insert records who acts and leaves the last change empty; an update records now and who acts,\nand never changes the creation; a change of nothing but the `_by` columns is no update. Who acts is the transaction\nsetting `actorSetting` (`<schema>.actor` by default), set with `select set_config('<schema>.actor', $1, true)`;\nunset means a system job (null).\n\n#### `type-count-migration`: `typeCountMigration(schema)` → SQL\n\nCreates (or replaces) `<schema>.type_count_check()`, the constraint trigger function behind `createTypeCheck`.\n\n#### `type-table-create`: `createTypeTable(table, thing, { column? })` → SQL\n\nA table giving a thing one type, or one present value: a UUIDv7 `id`, `column` (`<thing>_id` by default; required\nwhen `thing` names its schema) unique and `ON DELETE CASCADE`, and `audit_columns`.\n\n#### `type-check-create`: `createTypeCheck(table, types, rule, { column?, name? })` → SQL\n\nHow many rows a thing has among its type tables, checked at commit (a type can be switched inside one transaction):\n`rule` is `exactly-one`, `at-least-one` or `at-most-one` (`TypeCountRule`). Deferrable constraint triggers: one on\nthe thing when it is made (`name`, `<table>_type` by default; none for `at-most-one`) and `<type table>_type` on each\ntype table. A count the rule refuses fails the commit with code `23514` and `<table> has <count> type rows (<rule>)`.\n`column` is `<table>_id` by default.\n\n#### `after-created-migration`: `afterCreatedMigration(schema)` → SQL\n\nCreates (or replaces) `<schema>.after_created_check()`, the trigger function behind `createAfterCreatedCheck`.\n\n#### `after-created-check-create`: `createAfterCreatedCheck({ table, column, parentTable, timeColumn, message?, name? })` → SQL\n\nA time (`timeColumn`, an expiry or an end) that must come after the creation of the row it hangs on (`column` names it\nin `parentTable`, which has `created_at` and may name its schema): a trigger before every insert and update refuses\nanything else with code `23514` and `message` (`<timeColumn> comes after the <parentTable> is created` by default).\n`name` is `<table>_after_created` by default. (The account system keeps its own `after_creation`, written for its two\ntables before this helper existed.)\n\n#### `identifier`: `IDENTIFIER`, `checkIdentifier(value, kind, { qualified? })` → `value`\n\n`IDENTIFIER` is a plain Postgres identifier (`/^[a-z_][a-z0-9_]{0,62}$/`). `checkIdentifier` returns `value` when it is\none (with its schema when `qualified` is `true`; always with one when `\"always\"`), and throws\n`\"<value>\" is not a plain <kind> name` otherwise.\n\n### `transaction`: `inTransaction(database, work)` → what `work` answers\n\nRuns `work` in a transaction: the one `database` already is, or a new one (Postgres transactions don't nest). A\nfunction wrapped in it is all or nothing on its own and still joins its caller's transaction, whose rollback then\nundoes it too. A throw rolls a new transaction back and is passed on.\n\n```ts\nawait inTransaction(database, async (transaction) => {\n  await transaction.insertInto(\"access\").values(row).execute();\n  await transaction.insertInto(\"access_action\").values(actions).execute();\n});\n```\n\n### `database-error-code`: `databaseErrorCode(error)` → SQLSTATE code or `undefined`\n\nThe SQLSTATE code of a database error (`23505` for a unique key, `23503` for a foreign key, `23P01` for an\noverlap), or `undefined` for anything else thrown (a code that isn't a string included). A library turns the codes\nit expects into its own refusal and passes every other error on.\n\n```ts\ntry {\n  await database.insertInto(\"team\").values(row).execute();\n} catch (error) {\n  if (databaseErrorCode(error) === \"23505\") throw new ScheduleRefusal(\"identifier-taken\");\n  throw error;\n}\n```\n\n### `memory-database`: `createMemoryDatabase<Schema>()` → `{ database, close }`\n\nA fresh, empty Postgres 18 in memory, behind the same Kysely, for unit tests. It needs `@electric-sql/pglite`.\n\n```ts\nconst { database, close } = await createMemoryDatabase<Schema>();\nawait migrate(database, await readMigrations(new URL(\"../migration/\", import.meta.url)));\n// … test …\nawait close();\n```\n\n### `pglite-pool`: `pglitePool(pglite)` → Kysely `PostgresPool`\n\nThe adapter `createMemoryDatabase` uses. It hands out one connection at a time, and a query without parameters may\nhold several statements.\n\n### `es-lint-plugin`: `databaseEsLintPlugin`, `noRawSql`\n\n```js\n// eslint.config.mjs\nimport { nodeConfiguration } from \"@sharadox/es-lint-configuration-web-library/node\";\nimport { databaseEsLintPlugin } from \"@sharadox/database-web-library/es-lint-plugin\";\n\nexport default [...nodeConfiguration(), ...databaseEsLintPlugin.configs.recommended];\n```\n\nRule `@sharadox/database/no-raw-sql` reports:\n\n- `sql.raw()`, `sql.lit()`, `CompiledQuery.raw()` and any `.unsafe()`;\n- a `.query()` whose SQL is built with `+` or a template with `${…}`.\n\nKysely's tagged ``sql`…${value}…` `` is allowed: its values are parameters.\n\n## Ids\n\nUse UUIDv7 ids, in a `uuid` column guarded by a check:\n\n```sql\ncreate table account (\n  id uuid primary key default uuidv7() check (uuid_extract_version(id) = 7)\n);\n```\n\nGenerate them in code with `uuidVersion7` from `@sharadox/web-library` when the id is needed before the insert.\n\n## Backups and restore drills\n\nA daily, encrypted copy of the production database in an S3 bucket nobody can empty, and a monthly proof that it\nrestores. The pieces, usable on their own:\n\n- `dumpDatabase(url, { program?, run? })` (`backup-dump`): `pg_dump` of every schema as plain INSERTs, without\n  owners or grants (needs `pg_dump` of the server's major version or later). The address goes in libpq's environment (`PGHOST`, `PGPASSWORD`…), never\n  on the command line. `restorableSql(dump)` drops psql's own commands (`\\restrict`), the public schema's creation and Neon's own column\n  options, and keeps creating every other schema (`CREATE SCHEMA \"account\"`…), so any empty Postgres can replay it.\n- `encryptBackup(bytes, key)`, `decryptBackup(bytes, key)` (`backup-encrypt`): AES-256-GCM under\n  `BACKUP_ENCRYPTION_KEY` (at least 32 characters, kept apart from the backups); any change is detected.\n- `backUpDatabase({ dump, counts, storage, key, now? })` (`database-back-up`): gzip, encrypt, store\n  `<UUIDv7>.sql.gz.enc` and its manifest `<UUIDv7>.json` (the UUIDv7 carries the time) (time, size, SHA-256, rows per table).\n  `tableCounts(database)` gives the rows per table of every schema, named `<schema>.<table>` (Postgres's own schemas\n  left out).\n- `restoreDrill({ storage, key, into })` (`restore-drill`): the newest backup, checked against its SHA-256,\n  decrypted, replayed into an empty database (`createMemoryDatabase()`), and every table's rows compared with the\n  manifest → `{ ok, createdAt, tables: [{ table, expected, restored }] }`.\n- `createBackupStorage({ bucket, region, prefix, retentionDays, credentials })` (`backup-storage`): S3, write, read and\n  list only; each file is stored with Object Lock in compliance mode for `retentionDays` (35 in the backup command), so\n  the application's own bucket (Object Lock enabled, no default retention) can hold backups under\n  `index/database/backup/`. `createMemoryBackupStorage()`\n  for tests.\n- `gitHubWebIdentityToken()` (`git-hub-web-identity`): the GitHub Actions job's identity token for AWS, so the job\n  takes an IAM role with no stored key (the job needs `permissions: { id-token: write }`).\n- `runBackupCommand(\"backup\" | \"drill\")` (`backup-command`): what a site's workflow runs, reading `BACKUP_BUCKET`,\n  `BACKUP_REGION`, `BACKUP_PREFIX`, `BACKUP_ROLE`, `BACKUP_ENCRYPTION_KEY` and, for a backup,\n  `DATABASE_BACKUP_URL` (a read-only role). It returns the exit code:\n\n```sh\nnode -e 'import(\"@sharadox/database-web-library/backup-command\").then(async (m) => process.exit(await m.runBackupCommand(\"backup\")))'\n```",
+  "modules": [
+    {
+      "name": "after-created-check-create",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createAfterCreatedCheck",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/after-created-check-create",
+          "signatures": ["createAfterCreatedCheck(properties: CreateAfterCreatedCheckOptions): string"],
+          "summary": "The SQL of a check that a row's time (an expiry, an end) comes after the creation of the row it hangs on: a trigger\nbefore every insert and update running `after_created_check` (from `afterCreatedMigration`, in the migration's\nsearch path), which refuses anything else with error code `23514` and `message`.",
+          "examples": [
+            "const sql = createAfterCreatedCheck({\n  table: \"quotation_expiry\",\n  column: \"quotation_id\",\n  parentTable: \"quotation\",\n  timeColumn: \"expires_at\",\n  message: \"a quotation expires after it is made\",\n});"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "CreateAfterCreatedCheckOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/after-created-check-create/type",
+          "signatures": ["interface CreateAfterCreatedCheckOptions"],
+          "summary": "A time that must come after the creation of the row it hangs on.",
+          "examples": [],
+          "members": [
+            {
+              "name": "table",
+              "type": "string",
+              "optional": false,
+              "summary": "The table with the time (`quotation_expiry`).",
+              "default": ""
+            },
+            {
+              "name": "column",
+              "type": "string",
+              "optional": false,
+              "summary": "Its column naming the row it hangs on (`quotation_id`).",
+              "default": ""
+            },
+            {
+              "name": "parentTable",
+              "type": "string",
+              "optional": false,
+              "summary": "That row's table, with its schema when another (`quotation`, `account.access`); it has `created_at`.",
+              "default": ""
+            },
+            {
+              "name": "timeColumn",
+              "type": "string",
+              "optional": false,
+              "summary": "The time column (`expires_at`).",
+              "default": ""
+            },
+            {
+              "name": "message",
+              "type": "string",
+              "optional": true,
+              "summary": "The error's message: `<timeColumn> comes after the <parentTable> is created` by default.",
+              "default": ""
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "optional": true,
+              "summary": "The trigger's name: `<table>_after_created` by default.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "after-created-migration",
+      "summary": "",
+      "exports": [
+        {
+          "name": "afterCreatedMigration",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/after-created-migration",
+          "signatures": ["afterCreatedMigration(schema: string): string"],
+          "summary": "The SQL that creates (or replaces) `<schema>.after_created_check()`, for a migration: the trigger function behind\n`createAfterCreatedCheck`, which refuses, with error code `23514` and the check's message, a row whose time is not\nafter the creation (`created_at`) of the row it hangs on. Its arguments: that row's table (with its schema when\nanother), the column naming it, the time column, then the message. It pins its search path to `schema`.",
+          "examples": [
+            "const migration = { name: \"0001-schema\", sql: `create schema platform; ${afterCreatedMigration(\"platform\")}` };"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "audit-migration",
+      "summary": "",
+      "exports": [
+        {
+          "name": "auditMigration",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/audit-migration",
+          "signatures": ["auditMigration(properties: AuditMigrationOptions): string"],
+          "summary": "The SQL that creates (or replaces) a schema's audit functions, for a migration:\n\n- `<schema>.audit_row()`, the trigger keeping `created_at`, `created_by`, `last_updated_at` and `last_updated_by`:\n  an insert sets who made the row (the actor, unless given) and leaves the last change empty; an update sets the\n  last change to now and the actor and never changes the creation; a change of nothing but the two `_by` columns\n  (an actor that went) is no update;\n- `<schema>.audit_columns(target text)`, which gives a table of the schema those four columns (an existing\n  `created_at` stays; otherwise one is added, filled from the rows' UUIDv7 ids) and the `audit` trigger.\n\nWho acts is the transaction setting `actorSetting` (`set_config('<schema>.actor', id, true)`); none means a system\njob (null). Both functions pin their search path to `schema`. For `account` with the actor table\n`application_account`, the text is the account system's own functions, word for word.",
+          "examples": [
+            "const migration = {\n  name: \"0001-schema\",\n  sql: `create schema platform;\n    ${auditMigration({ schema: \"platform\", actorTable: \"account.application_account\" })}\n    create table platform.job (id uuid primary key default uuidv7() check (uuid_extract_version(id) = 7));\n    select platform.audit_columns('job');`,\n};"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "AuditMigrationOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/audit-migration/type",
+          "signatures": ["interface AuditMigrationOptions"],
+          "summary": "What `auditMigration` writes the audit functions for.",
+          "examples": [],
+          "members": [
+            {
+              "name": "schema",
+              "type": "string",
+              "optional": false,
+              "summary": "The schema the functions go in, and that they look for tables in (`platform`).",
+              "default": ""
+            },
+            {
+              "name": "actorTable",
+              "type": "string",
+              "optional": false,
+              "summary": "The table of who acts, that `created_by` and `last_updated_by` reference (`ON DELETE SET NULL`): unqualified\nmeans inside `schema` (`application_account` in the account system's own), otherwise with its schema\n(`account.application_account` from any other).",
+              "default": ""
+            },
+            {
+              "name": "actorSetting",
+              "type": "string",
+              "optional": true,
+              "summary": "The transaction setting naming who acts (the id of a row of `actorTable`): `<schema>.actor` by default.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "backup-command",
+      "summary": "",
+      "exports": [
+        {
+          "name": "gitHubRoleCredentials",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-command",
+          "signatures": [
+            "gitHubRoleCredentials(role: string, environment?: Record<string, string | undefined>): () => Promise<AwsCredentialIdentity>"
+          ],
+          "summary": "Short-lived AWS credentials for `role`, taken with the GitHub Actions job's own identity (no stored key).",
+          "examples": [
+            "createBackupStorage({ bucket, region, prefix, retentionDays: 35, credentials: gitHubRoleCredentials(role) });"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "BACKUP_RETENTION_DAYS",
+          "kind": "constant",
+          "import": "@sharadox/database-web-library/backup-command",
+          "signatures": ["BACKUP_RETENTION_DAYS: 35"],
+          "summary": "How long every backup stays locked: the bucket's lifecycle deletes backups a day later (36 days).",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "defaultBackupParts",
+          "kind": "constant",
+          "import": "@sharadox/database-web-library/backup-command",
+          "signatures": ["defaultBackupParts: BackupParts"],
+          "summary": "In a GitHub Actions job: S3 through the job's own identity (no stored key), Neon, and `pg_dump`.",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "runBackupCommand",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-command",
+          "signatures": [
+            "runBackupCommand(command: string, environment?: Record<string, string | undefined>, parts?: Partial<BackupParts>): Promise<number>"
+          ],
+          "summary": "What a site's backup workflow runs: `backup` (the production database, dumped, encrypted and stored) or `drill`\n(the newest backup restored into Postgres in memory and checked). Settings: `BACKUP_BUCKET`, `BACKUP_REGION`,\n`BACKUP_PREFIX`, `BACKUP_ROLE` (the IAM role the job's GitHub identity takes; `BACKUP_PREFIX` is the application bucket's\n`index/database/backup`), `BACKUP_ENCRYPTION_KEY`, and for a\nbackup `DATABASE_BACKUP_URL` (a read-only role). Returns the exit code.",
+          "examples": [
+            "// node -e 'import(\"@sharadox/database-web-library/backup-command\").then(async (m) => process.exit(await m.runBackupCommand(\"backup\")))'"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "BackupParts",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/backup-command/type",
+          "signatures": ["interface BackupParts"],
+          "summary": "Where a backup command's pieces come from (tests give their own).",
+          "examples": [],
+          "members": [
+            {
+              "name": "storage",
+              "type": "(options: { bucket: string; region: string; prefix: string; role: string }) => BackupStorage",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "database",
+              "type": "(url: string) => Kysely<unknown>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "dump",
+              "type": "(url: string) => Promise<Uint8Array<ArrayBufferLike>>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "memory",
+              "type": "() => Promise<MemoryDatabase<unknown>>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "log",
+              "type": "(line: string) => void",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "backup-dump",
+      "summary": "",
+      "exports": [
+        {
+          "name": "dumpDatabase",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-dump",
+          "signatures": [
+            "dumpDatabase(databaseUrl: string, properties?: DumpOptions): Promise<Uint8Array<ArrayBufferLike>>"
+          ],
+          "summary": "A plain SQL dump of every schema of the database (each of the domain's applications keeps its own: `index`,\n`account`…), made by\n`pg_dump`: one INSERT per row (so any Postgres, PGlite included, can replay it), without owners or grants. The\naddress goes in libpq's environment (`PGHOST`, `PGUSER`, `PGPASSWORD`…), never on the command line, so the password\nisn't visible in the process list.",
+          "examples": ["const sql = await dumpDatabase(process.env.DATABASE_BACKUP_URL!);"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "restorableSql",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-dump",
+          "signatures": ["restorableSql(dump: string): string"],
+          "summary": "A dump without psql's own commands (`\\restrict`, `\\unrestrict`, which pg_dump 18 adds) and without creating the\npublic schema (which every Postgres has) or setting Neon's internal column options, so it runs as plain SQL in an\nempty database. It keeps creating the other schemas (`index`, `account`…), which an empty database doesn't have.",
+          "examples": ["await sql.raw(restorableSql(text)).execute(database);"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "ProgramRunner",
+          "kind": "type",
+          "import": "@sharadox/database-web-library/backup-dump/type",
+          "signatures": [
+            "type ProgramRunner = (program: string, parameters: string[], environment: Record<string, string | undefined>) => Promise<Uint8Array>"
+          ],
+          "summary": "Runs a program with arguments and extra environment variables; resolves with what it printed.",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "DumpOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/backup-dump/type",
+          "signatures": ["interface DumpOptions"],
+          "summary": "",
+          "examples": [],
+          "members": [
+            {
+              "name": "program",
+              "type": "string",
+              "optional": true,
+              "summary": "`pg_dump` by default (its major version must be the server's or later).",
+              "default": ""
+            },
+            {
+              "name": "run",
+              "type": "ProgramRunner",
+              "optional": true,
+              "summary": "How to run it (tests give their own).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "backup-encrypt",
+      "summary": "",
+      "exports": [
+        {
+          "name": "encryptBackup",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-encrypt",
+          "signatures": ["encryptBackup(plain: Uint8Array, key: string): Uint8Array"],
+          "summary": "Encrypts a backup with AES-256-GCM under a key kept apart from it (`BACKUP_ENCRYPTION_KEY`), so a copy of the\nbucket reveals nothing and any change is detected. Layout: `SHARADOX-BACKUP-1`, a 12-byte IV, the 16-byte tag,\nthen the ciphertext.",
+          "examples": ["const sealed = encryptBackup(gzipSync(dump), process.env.BACKUP_ENCRYPTION_KEY!);"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "decryptBackup",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-encrypt",
+          "signatures": ["decryptBackup(sealed: Uint8Array, key: string): Uint8Array"],
+          "summary": "Decrypts what `encryptBackup` made; throws for a wrong key, a changed byte, or anything else.",
+          "examples": ["const plain = decryptBackup(sealed, process.env.BACKUP_ENCRYPTION_KEY!);"],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "backup-storage",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createBackupStorage",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/backup-storage",
+          "signatures": ["createBackupStorage(properties: BackupStorageOptions): BackupStorage"],
+          "summary": "Backups in the application's S3 bucket, under its backup folder. Each file is stored with Object Lock in compliance\nmode for `retentionDays`, so nobody, not even the account's owner, can delete or change it before then (the\nbucket must have Object Lock enabled; no default retention is needed): this storage only writes, reads and lists.",
+          "examples": [
+            "const storage = createBackupStorage({\n  bucket: \"luis-pires-decor-web-application\",\n  region: \"us-east-1\",\n  prefix: \"index/database/backup\",\n  retentionDays: 35,\n  credentials,\n});"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "BackupStorage",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/backup-storage/type",
+          "signatures": ["interface BackupStorage"],
+          "summary": "Where backups are kept (an S3 bucket with Object Lock, or memory in tests). Nothing can be deleted through it.",
+          "examples": [],
+          "members": [
+            {
+              "name": "put",
+              "type": "(name: string, bytes: Uint8Array, contentType: string): Promise<void>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "get",
+              "type": "(name: string): Promise<Uint8Array<ArrayBufferLike>>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "list",
+              "type": "(prefix: string): Promise<string[]>",
+              "optional": false,
+              "summary": "The names under `prefix`, in name order (which is time order for backups).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "BackupStorageOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/backup-storage/type",
+          "signatures": ["interface BackupStorageOptions"],
+          "summary": "",
+          "examples": [],
+          "members": [
+            {
+              "name": "bucket",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "prefix",
+              "type": "string",
+              "optional": false,
+              "summary": "The backups' folder in the bucket (`index/database/backup`).",
+              "default": ""
+            },
+            {
+              "name": "retentionDays",
+              "type": "number",
+              "optional": false,
+              "summary": "How many days each file stays locked (compliance mode) from the moment it's stored.",
+              "default": ""
+            },
+            {
+              "name": "credentials",
+              "type": "AwsCredentialIdentity | AwsCredentialIdentityProvider | undefined",
+              "optional": false,
+              "summary": "Short-lived AWS credentials (from the job's own identity, never a stored key).",
+              "default": ""
+            },
+            {
+              "name": "now",
+              "type": "() => number",
+              "optional": true,
+              "summary": "The clock, in milliseconds (tests).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "database",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createDatabase",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/database",
+          "signatures": ["createDatabase(properties: DatabaseConfiguration): Kysely<Schema>"],
+          "summary": "The production database: Kysely, typed by the schema, over a Neon connection pool (Postgres over WebSockets, made\nfor serverless functions). Nothing connects until the first query. A domain's applications share one database,\neach in its own schema: every connection looks for tables in the application's schema first (`schema`: `index`, the\nmain site's, by default; `account` for the account system), then `public` (where a new database's first migration\nstarts). Every value goes to Postgres as a bound parameter; see the `no-raw-sql` lint rule. Throws when `schema`\nisn't a plain lowercase name.",
+          "examples": [
+            "import { createDatabase } from \"@sharadox/database-web-library/database\";\nimport { readDatabaseConfiguration } from \"@sharadox/database-web-library/database-configuration\";\nconst database = createDatabase<Schema>({ ...readDatabaseConfiguration(), schema: \"account\" });\nconst account = await database.selectFrom(\"account\").selectAll().where(\"id\", \"=\", id).executeTakeFirst();"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "database-back-up",
+      "summary": "",
+      "exports": [
+        {
+          "name": "tableCounts",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/database-back-up",
+          "signatures": ["tableCounts(database: Kysely<Schema>): Promise<Record<string, number>>"],
+          "summary": "Rows per table in every schema of the database (a domain's applications each keep theirs: `index`, `account`…),\nnamed `<schema>.<table>`, for the backup's manifest and the restore drill's check. Postgres's own schemas are left\nout. Names come from the catalog and are quoted as identifiers.",
+          "examples": ["await tableCounts(database); // { \"account.account\": 12, \"account.contact\": 14, … }"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "backUpDatabase",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/database-back-up",
+          "signatures": ["backUpDatabase(properties: BackupOptions): Promise<BackupResult>"],
+          "summary": "Makes one backup: the dump, compressed (gzip) and encrypted (AES-256-GCM), stored as\n`<UUIDv7>.sql.gz.enc` with a manifest beside it (`<UUIDv7>.json`: when, size, SHA-256 and rows per table); the\nUUIDv7 carries the time, so names sort in time order. The storage locks both, unchangeable, for its retention.",
+          "examples": [
+            "await backUpDatabase({ dump: () => dumpDatabase(url), counts: () => tableCounts(database), storage, key });"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "BackupOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/database-back-up/type",
+          "signatures": ["interface BackupOptions"],
+          "summary": "",
+          "examples": [],
+          "members": [
+            {
+              "name": "dump",
+              "type": "() => Promise<Uint8Array<ArrayBufferLike>>",
+              "optional": false,
+              "summary": "Makes the plain SQL dump (`dumpDatabase`).",
+              "default": ""
+            },
+            {
+              "name": "counts",
+              "type": "() => Promise<Record<string, number>>",
+              "optional": false,
+              "summary": "Rows per table at the time of the dump (`tableCounts`), which the restore drill checks.",
+              "default": ""
+            },
+            {
+              "name": "storage",
+              "type": "BackupStorage",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "key",
+              "type": "string",
+              "optional": false,
+              "summary": "`BACKUP_ENCRYPTION_KEY`: at least 32 characters, kept apart from the backups.",
+              "default": ""
+            },
+            {
+              "name": "now",
+              "type": "number",
+              "optional": true,
+              "summary": "Milliseconds since 1970 (now by default).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "BackupResult",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/database-back-up/type",
+          "signatures": ["interface BackupResult"],
+          "summary": "What a backup wrote: its file, and the rows it holds per table.",
+          "examples": [],
+          "members": [
+            {
+              "name": "file",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "manifest",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "tables",
+              "type": "Record<string, number>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "BackupManifest",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/database-back-up/type",
+          "signatures": ["interface BackupManifest"],
+          "summary": "Stored beside each backup file.",
+          "examples": [],
+          "members": [
+            {
+              "name": "createdAt",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "file",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "bytes",
+              "type": "number",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "sha256",
+              "type": "string",
+              "optional": false,
+              "summary": "Of the encrypted file.",
+              "default": ""
+            },
+            {
+              "name": "tables",
+              "type": "Record<string, number>",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "database-configuration",
+      "summary": "",
+      "exports": [
+        {
+          "name": "readDatabaseConfiguration",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/database-configuration",
+          "signatures": [
+            "readDatabaseConfiguration(environment?: Record<string, string | undefined>): DatabaseConfiguration"
+          ],
+          "summary": "Reads the database's address from the environment (`DATABASE_URL`, as Vercel's Neon integration sets it). Throws a\nmessage naming the variable, never its value (it holds the password).",
+          "examples": ["const database = createDatabase<Schema>(readDatabaseConfiguration());"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "DatabaseConfiguration",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/database-configuration/type",
+          "signatures": ["interface DatabaseConfiguration"],
+          "summary": "How to reach the database.",
+          "examples": [],
+          "members": [
+            {
+              "name": "connectionString",
+              "type": "string",
+              "optional": false,
+              "summary": "`postgresql://…` (Neon gives it with `?sslmode=require`). A secret: it holds the password.",
+              "default": ""
+            },
+            {
+              "name": "schema",
+              "type": "string",
+              "optional": true,
+              "summary": "The application's own schema, which every connection looks in first (then `public`, where a new database's first\nmigration starts): `index` for a main site (the default), the product's name for an application (`account`).\nPlain lowercase letters, digits and underscores.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "database-error-code",
+      "summary": "",
+      "exports": [
+        {
+          "name": "databaseErrorCode",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/database-error-code",
+          "signatures": ["databaseErrorCode(error: unknown): string | undefined"],
+          "summary": "The SQLSTATE code of a database error (`23505` for a unique key, `23503` for a foreign key, `23P01` for an\noverlap), or undefined for anything else thrown. Libraries turn a code they expect into their own refusal and pass\nevery other error on.",
+          "examples": [
+            "try {\n  await database.insertInto(\"team\").values(row).execute();\n} catch (error) {\n  if (databaseErrorCode(error) === \"23505\") throw new ScheduleRefusal(\"identifier-taken\");\n  throw error;\n}"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "es-lint-plugin",
+      "summary": "",
+      "exports": [
+        {
+          "name": "noRawSql",
+          "kind": "constant",
+          "import": "@sharadox/database-web-library/es-lint-plugin",
+          "signatures": ["noRawSql: Rule.RuleModule"],
+          "summary": "ESLint rule `no-raw-sql`: values reach the database only as bound parameters, never inside the SQL text. Reports\n`sql.raw()`, `sql.lit()`, `CompiledQuery.raw()` and any `.unsafe()`, and a `.query()` whose SQL is built with `+`\nor a template with `${…}`. Kysely's tagged ``sql`…${value}…` `` stays allowed: its values are parameters. The rare\nreviewed exception (running a migration file) disables the rule on that line, with the reason.",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "databaseEsLintPlugin",
+          "kind": "constant",
+          "import": "@sharadox/database-web-library/es-lint-plugin",
+          "signatures": [
+            "databaseEsLintPlugin: { meta: { name: string }; rules: { no-raw-sql: RuleModule }; configs: { recommended: Config<RulesConfig>[] } }"
+          ],
+          "summary": "The ESLint plugin of database-web-library, with `configs.recommended` turning `no-raw-sql` on.",
+          "examples": [
+            "// eslint.config.mjs\nimport { nodeConfiguration } from \"@sharadox/es-lint-configuration-web-library/node\";\nimport { databaseEsLintPlugin } from \"@sharadox/database-web-library/es-lint-plugin\";\nexport default [...nodeConfiguration(), ...databaseEsLintPlugin.configs.recommended];"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "git-hub-web-identity",
+      "summary": "",
+      "exports": [
+        {
+          "name": "gitHubWebIdentityToken",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/git-hub-web-identity",
+          "signatures": ["gitHubWebIdentityToken(environment?: Record<string, string | undefined>): Promise<string>"],
+          "summary": "The GitHub Actions job's identity token for AWS (audience `sts.amazonaws.com`), to take an IAM role without any\nstored key. The job needs `permissions: { id-token: write }`.",
+          "examples": [
+            "const credentials = fromWebToken({ roleArn, webIdentityToken: await gitHubWebIdentityToken() });"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "identifier",
+      "summary": "",
+      "exports": [
+        {
+          "name": "IDENTIFIER",
+          "kind": "constant",
+          "import": "@sharadox/database-web-library/identifier",
+          "signatures": ["IDENTIFIER: RegExp"],
+          "summary": "A plain Postgres identifier: lowercase letters, digits and underscores, starting with a letter or an underscore, at\nmost 63 characters. Safe to write into SQL text unquoted.",
+          "examples": ["IDENTIFIER.test(\"account_language\"); // true"],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "checkIdentifier",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/identifier",
+          "signatures": ["checkIdentifier(value: string, kind: string, properties?: CheckIdentifierOptions): string"],
+          "summary": "Returns `value` when it is a plain identifier (with its schema, when `qualified` allows or asks for it), so SQL\ntext built from it is safe; throws, naming `kind` (\"schema\", \"table\", \"column\"…), otherwise.",
+          "examples": [
+            "checkIdentifier(\"platform\", \"schema\"); // \"platform\"\ncheckIdentifier(\"account.application_account\", \"table\", { qualified: true }); // \"account.application_account\"\ncheckIdentifier(\"x; drop table y\", \"table\"); // throws: \"x; drop table y\" is not a plain table name"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "CheckIdentifierOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/identifier/type",
+          "signatures": ["interface CheckIdentifierOptions"],
+          "summary": "How `checkIdentifier` reads a name.",
+          "examples": [],
+          "members": [
+            {
+              "name": "qualified",
+              "type": "boolean | \"always\"",
+              "optional": true,
+              "summary": "`true`: the name may carry its schema (`account.access`); `\"always\"`: it must (`platform.actor`, a setting's\nname); `false` (the default): a plain name only.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "memory-backup-storage",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createMemoryBackupStorage",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/memory-backup-storage",
+          "signatures": [
+            "createMemoryBackupStorage(): BackupStorage & { files: Map<string, Uint8Array<ArrayBufferLike>> }"
+          ],
+          "summary": "Backup storage in memory, for tests and trying the backup locally: `files` shows what was stored.",
+          "examples": [
+            "const storage = createMemoryBackupStorage();\nawait backUpDatabase({ dump, counts, storage, key });"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "memory-database",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createMemoryDatabase",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/memory-database",
+          "signatures": ["createMemoryDatabase(): Promise<MemoryDatabase<Schema>>"],
+          "summary": "A fresh, empty Postgres 18 in memory (PGlite), behind the same Kysely as production: for unit tests of anything\nthat uses a database, with no server, network or cost. Needs `@electric-sql/pglite` installed (a development\ndependency is enough).",
+          "examples": [
+            "const { database, close } = await createMemoryDatabase<Schema>();\nawait migrate(database, await readMigrations(new URL(\"../migration/\", import.meta.url)));\n// … test …\nawait close();"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "MemoryDatabase",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/memory-database/type",
+          "signatures": ["interface MemoryDatabase"],
+          "summary": "A database in memory and the way to close it.",
+          "examples": [],
+          "members": [
+            {
+              "name": "database",
+              "type": "Kysely<Schema>",
+              "optional": false,
+              "summary": "Kysely, typed by the schema.",
+              "default": ""
+            },
+            {
+              "name": "close",
+              "type": "(): Promise<void>",
+              "optional": false,
+              "summary": "Closes the database; it is gone afterwards.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "migration",
+      "summary": "",
+      "exports": [
+        {
+          "name": "migrate",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/migration",
+          "signatures": [
+            "migrate(database: Kysely<Schema>, migrations: readonly (Migration | CodeMigration<Context>)[], properties?: MigrateOptions<Context>): Promise<string[]>"
+          ],
+          "summary": "Brings a database up to date: applies, in order, the migrations it hasn't applied yet, all in one transaction (all\nor none) behind a lock (two deployments never migrate at once), and records each with a checksum of its SQL.\nForward only: it refuses (`MigrationError`) when an applied migration was edited or removed, or a new one is\nnumbered before one already applied. Returns the names it applied.\n\nA migration is SQL (`{ name, sql }`) or code (`{ name, checksum, run }`): a code migration's `run` gets the same\ntransaction, after the migrations before it, with `options.context`; it is recorded with `code:<checksum>`, never\nruns twice, and a changed checksum is refused like edited SQL.",
+          "examples": [
+            "const applied = await migrate(database, await readMigrations(new URL(\"../../migration/\", import.meta.url)));",
+            "await migrate(database, [...sqlMigrations, {\n  name: \"0019-email-encrypt\",\n  checksum: \"1\",\n  run: (transaction, { keyring }) => encryptColumn(transaction, { schema: \"account\", table: \"email\", column: \"address\", keyring }).then(() => {}),\n}], { table: \"account_migration\", context: { keyring } });"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "Migration",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/migration/type",
+          "signatures": ["interface Migration"],
+          "summary": "One forward-only change to the database: its name (`0001-account`) and its SQL, one or more statements.",
+          "examples": [],
+          "members": [
+            {
+              "name": "name",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "sql",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "CodeMigration",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/migration/type",
+          "signatures": ["interface CodeMigration"],
+          "summary": "One forward-only change to the database made by code (data SQL can't make, such as encrypting a column): its name\n(`0019-field-encryption`), a checksum the author sets (code can't be hashed reliably; recorded as `code:<checksum>`,\nso changing it after the migration was applied is refused like an edited SQL migration), and the function that\nmakes the change in `migrate`'s transaction, with the `context` given to `migrate`.",
+          "examples": [],
+          "members": [
+            {
+              "name": "name",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "checksum",
+              "type": "string",
+              "optional": false,
+              "summary": "A fixed version string (`\"1\"`), never computed; not blank.",
+              "default": ""
+            },
+            {
+              "name": "run",
+              "type": "(transaction: Transaction<unknown>, context: Context): Promise<void>",
+              "optional": false,
+              "summary": "Makes the change; a throw rolls back the whole run.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "MigrateOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/migration/type",
+          "signatures": ["interface MigrateOptions"],
+          "summary": "Where `migrate` keeps its records, and what its code migrations are given.",
+          "examples": [],
+          "members": [
+            {
+              "name": "table",
+              "type": "string",
+              "optional": true,
+              "summary": "The table that remembers applied migrations (a plain lowercase identifier); `schema_migration` by default.",
+              "default": ""
+            },
+            {
+              "name": "context",
+              "type": "Context",
+              "optional": true,
+              "summary": "Passed to every code migration's `run` (a keyring, for example); `undefined` when left out.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "migration-error",
+      "summary": "",
+      "exports": [
+        {
+          "name": "MigrationError",
+          "kind": "class",
+          "import": "@sharadox/database-web-library/migration-error",
+          "signatures": ["class MigrationError extends Error"],
+          "summary": "The one error migrations throw when they refuse to run, with a `code` to branch on.",
+          "examples": [
+            "try {\n  await migrate(database, migrations);\n} catch (error) {\n  if (error instanceof MigrationError && error.code === \"changed\") console.error(error.message);\n}"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "MigrationErrorCode",
+          "kind": "type",
+          "import": "@sharadox/database-web-library/migration-error/type",
+          "signatures": [
+            "type MigrationErrorCode = \"invalid-name\" | \"duplicate\" | \"invalid-checksum\" | \"changed\" | \"missing\" | \"out-of-order\""
+          ],
+          "summary": "Why migrations were refused: a file name that isn't `<four digits>-<kebab-case>.sql` (`invalid-name`), two\nfiles with one number (`duplicate`), a code migration with a blank checksum (`invalid-checksum`), an applied\nmigration edited (`changed`) or removed (`missing`), or a new one numbered before one already applied\n(`out-of-order`).",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "migration-file",
+      "summary": "",
+      "exports": [
+        {
+          "name": "readMigrations",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/migration-file",
+          "signatures": ["readMigrations(folder: string | URL): Promise<Migration[]>"],
+          "summary": "Reads a folder's migrations: every `.sql` file, named `<four digits>-<kebab-case>.sql`, in number order (other\nfiles are ignored). Throws `MigrationError` for a badly named `.sql` file or two files with one number.",
+          "examples": [
+            "const migrations = await readMigrations(new URL(\"../../migration/\", import.meta.url));\n// [{ name: \"0001-account\", sql: \"create table account (…);\" }, …]"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "pglite-pool",
+      "summary": "",
+      "exports": [
+        {
+          "name": "pglitePool",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/pglite-pool",
+          "signatures": ["pglitePool(pglite: PGlite): PostgresPool"],
+          "summary": "A Kysely `PostgresPool` over one PGlite database (Postgres compiled to WebAssembly, in the same process), for tests\nand local work without a server. PGlite has a single connection, so connections are handed out one at a time, in\nthe order asked. A query without parameters may hold several statements, as with node-postgres (Postgres's simple\nprotocol); the result is the last statement's.",
+          "examples": [
+            "import { PGlite } from \"@electric-sql/pglite\";\nimport { Kysely, PostgresDialect } from \"kysely\";\nconst database = new Kysely<Schema>({ dialect: new PostgresDialect({ pool: pglitePool(new PGlite()) }) });"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "restore-drill",
+      "summary": "",
+      "exports": [
+        {
+          "name": "restoreDrill",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/restore-drill",
+          "signatures": ["restoreDrill(properties: RestoreDrillOptions): Promise<RestoreDrillResult>"],
+          "summary": "Proves the newest backup can be restored: checks its SHA-256, decrypts and unpacks it, replays it into an empty\nPostgres, and compares the rows of every table, in every schema, with its manifest. Run it monthly; a backup never\nrestored is a hope.",
+          "examples": [
+            "const memory = await createMemoryDatabase();\nconst result = await restoreDrill({ storage, key, into: memory.database });\nif (!result.ok) process.exitCode = 1;"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "RestoreDrillOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/restore-drill/type",
+          "signatures": ["interface RestoreDrillOptions"],
+          "summary": "",
+          "examples": [],
+          "members": [
+            {
+              "name": "storage",
+              "type": "BackupStorage",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "key",
+              "type": "string",
+              "optional": false,
+              "summary": "`BACKUP_ENCRYPTION_KEY`.",
+              "default": ""
+            },
+            {
+              "name": "into",
+              "type": "Kysely<unknown>",
+              "optional": false,
+              "summary": "An empty database to restore into (`createMemoryDatabase()`: Postgres 18 in memory).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        },
+        {
+          "name": "RestoreDrillResult",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/restore-drill/type",
+          "signatures": ["interface RestoreDrillResult"],
+          "summary": "Whether the newest backup came back whole: every table with the rows its manifest promised.",
+          "examples": [],
+          "members": [
+            {
+              "name": "ok",
+              "type": "boolean",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "createdAt",
+              "type": "string",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            },
+            {
+              "name": "tables",
+              "type": "{ table: string; expected: number; restored: number }[]",
+              "optional": false,
+              "summary": "",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "transaction",
+      "summary": "",
+      "exports": [
+        {
+          "name": "inTransaction",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/transaction",
+          "signatures": [
+            "inTransaction(database: Kysely<Schema>, work: (transaction: Kysely<Schema>) => Promise<Result>): Promise<Result>"
+          ],
+          "summary": "Runs `work` in a transaction: the one `database` already is, or a new one (Postgres transactions don't nest), so a\nfunction is all or nothing on its own and still joins its caller's transaction (where the caller's rollback undoes\nit too). Answers what `work` answers; a throw rolls the new transaction back and is passed on.",
+          "examples": [
+            "await inTransaction(database, async (transaction) => {\n  await transaction.insertInto(\"access\").values(row).execute();\n  await transaction.insertInto(\"access_action\").values(actions).execute();\n});"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "type-check-create",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createTypeCheck",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/type-check-create",
+          "signatures": [
+            "createTypeCheck(table: string, types: readonly string[], rule: TypeCountRule, properties?: CreateTypeCheckOptions): string"
+          ],
+          "summary": "The SQL of a check, at commit, of how many rows a thing has among its type tables (`rule`): deferrable constraint\ntriggers running `type_count_check` (from `typeCountMigration`, in the migration's search path), one on the thing\nwhen it is made (except for `at-most-one`, which a new thing always meets) and one on each type table whenever a\nrow comes, changes or goes. Deferred to the commit, a type can be switched inside one transaction. A count the rule\nrefuses fails the commit with error code `23514`. All names are plain identifiers of the same schema. For the\naccount system's checks, the text is its own, word for word.",
+          "examples": [
+            "const sql = createTypeCheck(\"party\", [\"party_person\", \"party_company\"], \"exactly-one\");\n// create constraint trigger party_type after insert on party deferrable initially deferred …"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "TypeCountRule",
+          "kind": "type",
+          "import": "@sharadox/database-web-library/type-check-create/type",
+          "signatures": ["type TypeCountRule = \"exactly-one\" | \"at-least-one\" | \"at-most-one\""],
+          "summary": "How many rows a thing has among its type tables: one, one or more, or none or one.",
+          "examples": [],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "CreateTypeCheckOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/type-check-create/type",
+          "signatures": ["interface CreateTypeCheckOptions"],
+          "summary": "How `createTypeCheck` names what it creates.",
+          "examples": [],
+          "members": [
+            {
+              "name": "column",
+              "type": "string",
+              "optional": true,
+              "summary": "The column naming the thing in its type tables: `<table>_id` by default.",
+              "default": ""
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "optional": true,
+              "summary": "The name of the trigger on the thing itself: `<table>_type` by default (give one when a thing has two checks).",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "type-count-migration",
+      "summary": "",
+      "exports": [
+        {
+          "name": "typeCountMigration",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/type-count-migration",
+          "signatures": ["typeCountMigration(schema: string): string"],
+          "summary": "The SQL that creates (or replaces) `<schema>.type_count_check()`, for a migration: the constraint trigger function\nbehind `createTypeCheck`, which counts a thing's rows among its type tables and refuses, with error code `23514`\n(`<thing> has <count> type rows (<rule>)`), a count its rule doesn't allow. Its arguments: the rule\n(`exactly-one`, `at-least-one` or `at-most-one`), the thing's table, the column naming the thing in its type\ntables, then those tables. It pins its search path to `schema`. For `account`, the text is the account system's own\nfunction, word for word.",
+          "examples": [
+            "const migration = { name: \"0001-schema\", sql: `create schema platform; ${typeCountMigration(\"platform\")}` };"
+          ],
+          "members": [],
+          "deprecated": null
+        }
+      ]
+    },
+    {
+      "name": "type-table-create",
+      "summary": "",
+      "exports": [
+        {
+          "name": "createTypeTable",
+          "kind": "function",
+          "import": "@sharadox/database-web-library/type-table-create",
+          "signatures": ["createTypeTable(table: string, thing: string, properties?: CreateTypeTableOptions): string"],
+          "summary": "The SQL of a table that gives a thing one type, or one present value (a presence table without data of its own):\na UUIDv7 `id`, the column naming the thing (unique: once per thing; `ON DELETE CASCADE`: it goes with the thing),\nand the audit columns (`audit_columns`, from `auditMigration`, in the migration's search path). Pair it with\n`createTypeCheck` for how many types a thing has.",
+          "examples": [
+            "const sql = `${createTypeTable(\"party_person\", \"party\")}${createTypeTable(\"party_company\", \"party\")}`;\n// create table party_person (… party_id uuid not null unique references party (id) on delete cascade); …"
+          ],
+          "members": [],
+          "deprecated": null
+        },
+        {
+          "name": "CreateTypeTableOptions",
+          "kind": "interface",
+          "import": "@sharadox/database-web-library/type-table-create/type",
+          "signatures": ["interface CreateTypeTableOptions"],
+          "summary": "How `createTypeTable` names the column.",
+          "examples": [],
+          "members": [
+            {
+              "name": "column",
+              "type": "string",
+              "optional": true,
+              "summary": "The column naming the thing: `<thing>_id` by default; required when the thing is in another schema.",
+              "default": ""
+            }
+          ],
+          "deprecated": null
+        }
+      ]
+    }
+  ]
+}
